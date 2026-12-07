@@ -812,6 +812,9 @@ export function MissionControlDashboard() {
   const topAlert = sortedAlerts
     .filter((a) => (severityRank[a.severity] ?? 0) >= 2 && !dismissedAlertIds.includes(a.id))[0];
   const criticalCount = alerts.filter((a) => a.severity === "CRITICAL").length;
+  // When idle, the camera shows the latest evidence instead of an empty black box.
+  const posterFrame =
+    frames.find((f) => f.id === sortedAlerts[0]?.frameId) ?? frames[frames.length - 1] ?? null;
 
   const tabs: Array<{ id: ActiveTab; label: string; count?: number; tone?: "alert" }> = [
     { id: "alerts", label: "Alerts", count: alerts.length, tone: alerts.length > 0 ? "alert" : undefined },
@@ -849,7 +852,7 @@ export function MissionControlDashboard() {
         <div className="hidden items-center gap-4 border-l border-[#1a212c] pl-4 font-mono text-[11px] tabular-nums text-slate-500 xl:flex">
           <span>{liveTelemetry?.droneId ?? "FLYT-DOCK-01"}</span>
           <span className="text-slate-300">{liveTelemetry ? liveTelemetry.zoneName : "Docked"}</span>
-          <span className="text-slate-300">{liveTelemetry ? formatShortSimTime(liveTelemetry.simulatedTimestamp) : "--:--:--"}</span>
+          {liveTelemetry && <span className="text-slate-300">{formatShortSimTime(liveTelemetry.simulatedTimestamp)}</span>}
           {liveTelemetry && <span>{liveTelemetry.altitudeM}m</span>}
         </div>
 
@@ -976,7 +979,7 @@ export function MissionControlDashboard() {
                     ? `${scenarioProgress.clipCount > 1 ? `Clip ${scenarioProgress.clipIndex} of ${scenarioProgress.clipCount} · ` : ""}${scenarioProgress.clipLabel}`
                     : videoSourceMode === "CUSTOM_UPLOAD"
                       ? "Uploaded clip"
-                      : "Idle"}
+                      : "Docked · idle"}
                 </span>
               </div>
               <div className="relative aspect-video bg-black">
@@ -995,6 +998,17 @@ export function MissionControlDashboard() {
                   />
                 ) : activeFramePreview ? (
                   <img src={activeFramePreview} alt="Active analyzed frame" className="h-full w-full object-cover" />
+                ) : posterFrame ? (
+                  <button
+                    type="button"
+                    onClick={() => setInspectTarget({ kind: "frame", frameId: posterFrame.id })}
+                    className="group relative block h-full w-full"
+                  >
+                    <img src={posterFrame.thumbnailDataUrl} alt={posterFrame.sceneCaption} className="h-full w-full object-cover opacity-80 transition-opacity group-hover:opacity-100" />
+                    <span className="absolute bottom-3 left-3 rounded-md bg-black/70 px-2 py-1 text-[12px] text-slate-200 backdrop-blur-sm">
+                      {sortedAlerts[0]?.frameId === posterFrame.id ? "Latest alert evidence" : "Latest frame"} · {formatShortSimTime(posterFrame.simulatedTimestamp)} · {zoneLabel(posterFrame.zone)}
+                    </span>
+                  </button>
                 ) : (
                   <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500">
                     <Play className="h-6 w-6 text-slate-700" />

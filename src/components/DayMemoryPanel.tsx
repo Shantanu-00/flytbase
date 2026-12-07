@@ -14,12 +14,6 @@ import type {
 
 const zoneName = (z: string) => (isZoneId(z) ? getZone(z).name : z);
 
-const SEVERITY_TEXT: Record<string, string> = {
-  CRITICAL: "text-red-300",
-  HIGH: "text-orange-300",
-  MEDIUM: "text-amber-300",
-  INFO: "text-cyan-300",
-};
 
 /**
  * What the agent remembers across patrols, grouped by operational day (06:00 → 06:00).
@@ -77,89 +71,104 @@ export function DayMemoryPanel({
     });
   }, [missions, entities, frames, alerts]);
 
+  const SEVERITY_PILL: Record<string, string> = {
+    CRITICAL: "bg-red-500 text-white",
+    HIGH: "bg-orange-500 text-white",
+    MEDIUM: "bg-amber-400/90 text-black",
+    INFO: "bg-slate-600 text-white",
+  };
+  const prettyDay = (d: string) =>
+    new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+
   return (
     <section>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[13px] font-medium text-slate-200">
-          <Brain className="h-3.5 w-3.5 text-slate-400" />
-          Day memory
-        </div>
-        <span className="font-mono text-[10px] text-slate-500">
-          cross-patrol · persists until Reset · new day starts 06:00
-        </span>
-      </div>
-
       {days.length === 0 ? (
-        <p className="py-4 text-center text-xs text-slate-500">
-          Nothing remembered yet. Every patrol — demo or upload — adds to the same day memory.
+        <p className="py-6 text-center text-slate-500">
+          Nothing remembered yet. Every patrol, demo or upload, adds to the same day memory.
         </p>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-6">
           {days.map(({ day, dayMissions, dayEntities, dayAlerts }) => (
-            <div key={day}>
-              <div className="mb-1.5 font-mono text-[11px] text-slate-300">
-                Operational day {day} <span className="text-slate-500">· 06:00 → 06:00 next day</span>
+            <div key={day} className="space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Brain className="h-4 w-4 text-slate-500" />
+                  <span className="font-medium text-slate-100">{prettyDay(day)}</span>
+                  <span className="text-[12px] text-slate-500">operational day, 06:00 to 06:00</span>
+                </div>
+                <span className="text-[12px] text-slate-500">Kept across patrols until Reset</span>
               </div>
 
-              <div className="mb-2 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+              {/* Patrol timeline */}
+              <ol className="flex flex-wrap items-center gap-y-2">
                 {dayMissions.map((m, i) => {
                   const n = dayAlerts.filter((a) => a.missionId === m.id).length;
                   return (
-                    <span key={m.id} className="flex items-center gap-1.5">
-                      {i > 0 && <span className="text-slate-600">→</span>}
-                      <span className={`rounded border px-1.5 py-0.5 ${n > 0 ? "border-red-500/40 text-red-200" : "border-[#232c3b] text-slate-300"}`}>
-                        {formatShortSimTime(m.startedAtSim).slice(0, 5)} {zoneName(m.zone)}
-                        {n > 0 ? ` ⚠${n}` : ""}
+                    <li key={m.id} className="flex items-center">
+                      {i > 0 && <span className="mx-2 h-px w-6 bg-[#2a3442]" />}
+                      <span className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 ${n > 0 ? "border-red-500/30 bg-red-500/5" : "border-[#1a212c] bg-[#0b0f15]"}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${n > 0 ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="font-mono text-[12px] text-slate-300">{formatShortSimTime(m.startedAtSim).slice(0, 5)}</span>
+                        <span className="text-slate-200">{zoneName(m.zone)}</span>
+                        {n > 0 && <span className="text-[12px] text-red-300">{n} alert{n === 1 ? "" : "s"}</span>}
                       </span>
-                    </span>
+                    </li>
                   );
                 })}
-              </div>
+              </ol>
 
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                {dayEntities.map(({ e, tag, thumb, frameIds, visits }) => (
-                  <button
-                    key={e.entityKey}
-                    type="button"
-                    onClick={() => onHighlightFrames(frameIds, `${tag} ${e.displayLabel}`)}
-                    className="flex gap-2 rounded border border-[#1c2330] bg-[#0a0e14] p-1.5 text-left hover:border-cyan-500/50"
-                  >
-                    {thumb ? (
-                      <img src={thumb} alt="" className="h-12 w-20 shrink-0 rounded-sm object-cover" />
-                    ) : (
-                      <div className="h-12 w-20 shrink-0 rounded-sm bg-[#141b26]" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="truncate text-[11px] text-slate-100">
-                          <span className="mr-1 font-mono text-cyan-300">{tag}</span>
-                          {e.displayLabel}
-                        </span>
-                        <span
-                          className={`shrink-0 rounded px-1 font-mono text-[9px] ${visits.length > 1 ? "bg-amber-900/50 text-amber-200" : "bg-[#141b26] text-slate-400"}`}
-                        >
-                          {visits.length} patrol{visits.length === 1 ? "" : "s"}
-                        </span>
+              {/* Known subjects */}
+              <div>
+                <div className="mb-2 text-[12px] text-slate-500">Known subjects ({dayEntities.length})</div>
+                <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                  {dayEntities.map(({ e, tag, thumb, frameIds, visits }) => (
+                    <button
+                      key={e.entityKey}
+                      type="button"
+                      onClick={() => onHighlightFrames(frameIds, `${tag} · ${e.displayLabel}`)}
+                      className="flex gap-3 rounded-lg border border-[#1a212c] bg-[#0b0f15] p-2 text-left transition-colors hover:border-[#2e3848]"
+                    >
+                      {thumb ? (
+                        <img src={thumb} alt="" className="h-16 w-28 shrink-0 rounded-md object-cover" />
+                      ) : (
+                        <div className="h-16 w-28 shrink-0 rounded-md bg-[#141b26]" />
+                      )}
+                      <div className="min-w-0 flex-1 py-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-cyan-300">{tag}</span>
+                          <span className="truncate font-medium text-slate-100">{e.displayLabel}</span>
+                        </div>
+                        <div className="mt-1 truncate text-[12px] text-slate-400">
+                          {visits.map((m) => `${formatShortSimTime(m.startedAtSim).slice(0, 5)} ${zoneName(m.zone)}`).join("  →  ")}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-[11px]">
+                          <span className={visits.length > 1 ? "text-amber-300" : "text-slate-500"}>
+                            Seen in {visits.length} patrol{visits.length === 1 ? "" : "s"}
+                          </span>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-slate-500">{e.sightingCount} frames</span>
+                        </div>
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
-                        {visits.map((m) => `${formatShortSimTime(m.startedAtSim).slice(0, 5)} ${zoneName(m.zone)}`).join(" → ")}
-                      </div>
-                      <div className="font-mono text-[9px] text-slate-600">
-                        {e.sightingCount} frames · {e.entityKey}
-                      </div>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {dayAlerts.length > 0 && (
-                <div className="mt-2 space-y-0.5 font-mono text-[10px]">
-                  {dayAlerts.map((a) => (
-                    <div key={a.id} className="truncate text-slate-400">
-                      <span className={SEVERITY_TEXT[a.severity] ?? "text-slate-300"}>[{a.severity}]</span>{" "}
-                      {formatShortSimTime(a.simulatedTimestamp)} {zoneName(a.zone)} — {a.title}
-                    </div>
-                  ))}
+                <div>
+                  <div className="mb-2 text-[12px] text-slate-500">Alerts this day</div>
+                  <ul className="divide-y divide-[#1a212c] rounded-lg border border-[#1a212c]">
+                    {dayAlerts.map((a) => (
+                      <li key={a.id} className="flex items-center gap-3 px-3 py-2">
+                        <span className={`w-[68px] shrink-0 rounded px-1.5 py-0.5 text-center text-[11px] font-semibold ${SEVERITY_PILL[a.severity] ?? SEVERITY_PILL.INFO}`}>
+                          {a.severity}
+                        </span>
+                        <span className="w-16 shrink-0 font-mono text-[12px] text-slate-400">{formatShortSimTime(a.simulatedTimestamp)}</span>
+                        <span className="min-w-0 flex-1 truncate text-slate-200">{a.title}</span>
+                        <span className="shrink-0 text-[12px] text-slate-500">{zoneName(a.zone)}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>

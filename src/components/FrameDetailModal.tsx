@@ -42,10 +42,10 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded border border-[#1c2330] bg-[#0a0e14] p-2.5">
-      <div className="mb-1.5 flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-semibold text-slate-200">
-          <span className="mr-1.5 font-mono text-cyan-400">{step}</span>
+    <div className="rounded-lg border border-[#1a212c] bg-[#0b0f15] p-3">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <span className="text-[13px] font-medium text-slate-200">
+          <span className="mr-2 inline-flex h-4 min-w-4 items-center justify-center rounded bg-[#1a212c] px-1 font-mono text-[10px] text-slate-400">{step}</span>
           {title}
         </span>
         {meta && <span className="font-mono text-[10px] text-slate-500">{meta}</span>}
@@ -470,19 +470,27 @@ export function FrameDetailModal({ target, frames, runs, onNavigate, onClose }: 
   }, [target, onClose]);
 
   if (!target) return null;
+  const shown = target.kind === "frame" ? frames.find((f) => f.id === target.frameId) : null;
   const heading =
     target.kind === "frame"
-      ? `Frame analysis · #${target.frameId}`
-      : `Candidate frame · t=${target.offsetSec}s · not sent to the vision model`;
+      ? `Frame #${target.frameId}${shown ? ` · ${formatShortSimTime(shown.simulatedTimestamp)} · ${shown.telemetry.zoneName}` : ""}`
+      : `Candidate frame at ${target.offsetSec}s`;
+  const subheading =
+    target.kind === "frame"
+      ? "How the agent analysed this frame, step by step"
+      : "Sampled but not sent to the vision model";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={onClose}>
       <div
-        className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded border border-[#232c3b] bg-[#11161e] p-4 shadow-2xl"
+        className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-xl border border-[#1a212c] bg-[#0f141b] p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-3 flex items-center justify-between border-b border-[#1c2330] pb-2.5">
-          <div className="font-mono text-xs text-slate-200">{heading}</div>
+        <div className="mb-4 flex items-start justify-between">
+          <div>
+            <div className="text-base font-semibold text-slate-100">{heading}</div>
+            <div className="mt-0.5 text-[13px] text-slate-500">{subheading}</div>
+          </div>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-100" aria-label="Close">
             <X className="h-4 w-4" />
           </button>

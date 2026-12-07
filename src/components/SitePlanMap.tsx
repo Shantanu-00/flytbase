@@ -99,12 +99,12 @@ export function SitePlanMap({
               width={w}
               height={h}
               rx={3}
-              fill={ZONE_FILL[id]}
-              fillOpacity={isSelected || isActive ? 0.55 : 0.25}
+              fill={alerts > 0 ? "#ef4444" : isSelected || isActive ? "#22d3ee" : interactive ? ZONE_FILL[id] : "#64748b"}
+              fillOpacity={alerts > 0 ? 0.12 : isSelected || isActive ? 0.18 : interactive ? 0.22 : framesHere > 0 ? 0.16 : 0.08}
               stroke={
-                alerts > 0 ? "#ef4444" : isSelected ? "#22d3ee" : isActive ? "#67e8f9" : "#334155"
+                alerts > 0 ? "#f87171" : isSelected ? "#22d3ee" : isActive ? "#67e8f9" : "#2a3442"
               }
-              strokeWidth={alerts > 0 || isSelected || isActive ? 2 : 1}
+              strokeWidth={alerts > 0 || isSelected || isActive ? 1.5 : 1}
               className={interactive ? "hover:brightness-150" : undefined}
             />
             <text
@@ -118,22 +118,34 @@ export function SitePlanMap({
               {z.name}
             </text>
             {h >= 40 && (
-              <text x={x + 5} y={y + 24} fontSize={7} fill="#94a3b8" fontFamily="ui-monospace, monospace">
-                {id}
+              <text x={x + 5} y={y + 24} fontSize={7} fill="#64748b" fontFamily="ui-sans-serif, system-ui">
+                {restricted
+                  ? restricted.start === 0 && restricted.end === 24
+                    ? "Restricted"
+                    : `Restricted ${String(restricted.start).padStart(2, "0")}–${String(restricted.end).padStart(2, "0")}`
+                  : z.security.loiterWatch
+                    ? "Loiter watch"
+                    : ""}
               </text>
             )}
-            {(framesHere > 0 || alerts > 0) && (
+            {framesHere > 0 && h >= 30 && (
               <text
-                x={x + w - 5}
+                x={x + 5}
                 y={y + h - 5}
-                fontSize={8}
-                textAnchor="end"
-                fill={alerts > 0 ? "#fca5a5" : "#67e8f9"}
-                fontFamily="ui-monospace, monospace"
+                fontSize={7}
+                fill="#94a3b8"
+                fontFamily="ui-sans-serif, system-ui"
               >
-                {framesHere > 0 ? `${framesHere}f` : ""}
-                {alerts > 0 ? ` ⚠${alerts}` : ""}
+                {framesHere} frames
               </text>
+            )}
+            {alerts > 0 && (
+              <g>
+                <circle cx={x + w - 8} cy={y + 8} r={6} fill="#ef4444" />
+                <text x={x + w - 8} y={y + 10.5} fontSize={7.5} textAnchor="middle" fill="#fff" fontWeight={700} fontFamily="ui-sans-serif, system-ui">
+                  {alerts}
+                </text>
+              </g>
             )}
           </g>
         );

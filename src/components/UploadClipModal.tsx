@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { X } from "lucide-react";
+import { FileJson, Upload, X } from "lucide-react";
 import type { ScenarioManifest } from "@/lib/types";
 import { getZone, SITE, type ZoneId } from "@/lib/site/site-plan";
 import { parseScenarioManifest } from "@/lib/video/telemetry";
@@ -66,28 +66,28 @@ export function UploadClipModal({ open, onClose, onSubmit }: UploadClipModalProp
   };
 
   const inputCls =
-    "mt-1 w-full rounded border border-[#232c3b] bg-[#0a0e14] px-2.5 py-1.5 text-slate-100";
-  const fileCls = `${inputCls} file:mr-2 file:rounded file:border-0 file:bg-[#1b2433] file:px-2 file:py-1 file:text-slate-200`;
+    "mt-1.5 h-9 w-full rounded-md border border-[#222a36] bg-[#0b0f15] px-2.5 text-slate-100 focus:border-cyan-500/60 focus:outline-none";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded border border-[#232c3b] bg-[#11161e] p-4 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#1c2330] pb-2.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Upload drone clip · {SITE.name}
-          </h3>
+      <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-[#1a212c] bg-[#0f141b] p-5 shadow-2xl">
+        <div className="flex items-start justify-between">
+          <div>
+            <h3 className="text-base font-semibold text-slate-100">Upload a patrol clip</h3>
+            <p className="mt-0.5 text-[13px] text-slate-500">Tell the agent where and when it was recorded at {SITE.name}.</p>
+          </div>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-100" aria-label="Close">
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleLaunch} className="mt-3 grid gap-4 text-xs md:grid-cols-[1.25fr_1fr]">
+        <form onSubmit={handleLaunch} className="mt-4 grid gap-5 text-[13px] md:grid-cols-[1.25fr_1fr]">
           <div>
-            <p className="mb-1.5 text-slate-400">1. Where was the drone? Click a zone on the plan.</p>
-            <div className="overflow-hidden rounded border border-[#1c2330]">
+            <p className="mb-2 font-medium text-slate-300">Zone <span className="font-normal text-slate-500">· click on the plan</span></p>
+            <div className="overflow-hidden rounded-lg border border-[#1a212c] p-1.5">
               <SitePlanMap selectedZone={zone} onSelectZone={setZone} />
             </div>
-            <div className="mt-2 rounded border border-[#1c2330] bg-[#0a0e14] p-2.5">
+            <div className="mt-2 rounded-lg border border-[#1a212c] bg-[#0b0f15] p-3">
               <div className="font-medium text-slate-100">
                 {selected.name} <span className="font-mono text-[10px] text-slate-500">{selected.id}</span>
               </div>
@@ -105,12 +105,19 @@ export function UploadClipModal({ open, onClose, onSubmit }: UploadClipModalProp
 
           <div className="space-y-3">
             <div>
-              <label className="block text-slate-400">2. Video file (.mp4 / .webm)</label>
-              <input type="file" accept="video/mp4,video/webm" onChange={(e) => setVideoFile(e.target.files?.[0] ?? null)} className={fileCls} />
+              <span className="block font-medium text-slate-300">Video</span>
+              <label className="mt-1.5 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#2a3442] bg-[#0b0f15] px-3 py-5 text-center hover:border-cyan-500/50">
+                <Upload className="h-4 w-4 text-slate-500" />
+                <span className="text-slate-200">{videoFile ? videoFile.name : "Choose an .mp4 or .webm"}</span>
+                <span className="text-[12px] text-slate-500">
+                  {videoFile ? `${(videoFile.size / 1e6).toFixed(1)} MB · click to change` : "Stays in your browser; only selected frames are sent"}
+                </span>
+                <input type="file" accept="video/mp4,video/webm" onChange={(e) => setVideoFile(e.target.files?.[0] ?? null)} className="sr-only" />
+              </label>
             </div>
 
             <div>
-              <span className="block text-slate-400">3. When was it recorded? (local time {TZ_OFFSET})</span>
+              <span className="block font-medium text-slate-300">Recorded at <span className="font-normal text-slate-500">· local time {TZ_OFFSET}</span></span>
               <div className="grid grid-cols-2 gap-2">
                 <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
                 <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={inputCls} required />
@@ -118,28 +125,28 @@ export function UploadClipModal({ open, onClose, onSubmit }: UploadClipModalProp
             </div>
 
             <div>
-              <label className="block text-slate-400">Patrol label (optional)</label>
+              <label className="block font-medium text-slate-300">Label <span className="font-normal text-slate-500">· optional</span></label>
               <input type="text" value={title} placeholder={`${selected.name} patrol`} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
             </div>
 
-            <div className="rounded border border-dashed border-[#232c3b] p-2.5">
-              <label className="block text-slate-400">Or prefill from a scenario file (optional)</label>
-              <input type="file" accept="application/json,.json" onChange={(e) => handleScenarioFile(e.target.files?.[0])} className={fileCls} />
-              <pre className="mt-1.5 overflow-x-auto font-mono text-[10px] leading-relaxed text-slate-500">{`{ "clipId": "my-clip", "title": "…",
-  "zone": "LOADING_DOCK",
-  "startTime": "2026-12-07T23:30:00+05:30" }`}</pre>
-              {loadedFrom && <p className="text-[10px] text-emerald-300">Loaded {loadedFrom}</p>}
-            </div>
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-slate-400 hover:text-slate-200"
+              title='JSON: { "clipId", "title", "zone", "startTime" }'
+            >
+              <FileJson className="h-3.5 w-3.5" />
+              {loadedFrom ? <span className="text-emerald-300">Prefilled from {loadedFrom}</span> : "Prefill from a scenario JSON"}
+              <input type="file" accept="application/json,.json" onChange={(e) => handleScenarioFile(e.target.files?.[0])} className="sr-only" />
+            </label>
 
             {error && (
-              <p className="rounded border border-red-500/40 bg-red-950/40 px-2.5 py-1.5 text-red-200">{error}</p>
+              <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-red-200">{error}</p>
             )}
 
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={onClose} className="rounded border border-[#232c3b] px-3 py-1.5 text-slate-300 hover:bg-[#141b26]">
+              <button type="button" onClick={onClose} className="h-9 rounded-md px-3.5 text-slate-300 hover:bg-[#161e29]">
                 Cancel
               </button>
-              <button type="submit" className="rounded bg-cyan-600 px-3.5 py-1.5 font-medium text-white hover:bg-cyan-500">
+              <button type="submit" className="h-9 rounded-md bg-cyan-600 px-4 font-medium text-white hover:bg-cyan-500">
                 Analyze clip
               </button>
             </div>
