@@ -78,9 +78,9 @@ export function DayMemoryPanel({
   }, [missions, entities, frames, alerts]);
 
   return (
-    <section className="rounded border border-[#1c2330] bg-[#11161e] p-3">
+    <section>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
+        <div className="flex items-center gap-2 text-[13px] font-medium text-slate-200">
           <Brain className="h-3.5 w-3.5 text-slate-400" />
           Day memory
         </div>

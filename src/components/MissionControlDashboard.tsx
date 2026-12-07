@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Camera,
+  Bell,
   CheckCircle2,
+  MessageSquare,
+  Moon,
   Play,
+  Search,
   RotateCcw,
   ShieldAlert,
   Truck,
@@ -40,7 +43,22 @@ import { FrameSelectionPanel } from "./FrameSelectionPanel";
 import { SitePlanMap } from "./SitePlanMap";
 import { DayMemoryPanel } from "./DayMemoryPanel";
 import { entityTag } from "@/lib/agent/entity-tags";
-import { SITE } from "@/lib/site/site-plan";
+import { getZone, isZoneId, SITE } from "@/lib/site/site-plan";
+
+const zoneLabel = (z: string) => (isZoneId(z) ? getZone(z).name : z);
+
+const SEVERITY_BORDER: Record<string, string> = {
+  CRITICAL: "border-l-red-500",
+  HIGH: "border-l-orange-500",
+  MEDIUM: "border-l-amber-400",
+  INFO: "border-l-slate-500",
+};
+const SEVERITY_PILL: Record<string, string> = {
+  CRITICAL: "bg-red-500 text-white",
+  HIGH: "bg-orange-500 text-white",
+  MEDIUM: "bg-amber-400/90 text-black",
+  INFO: "bg-slate-600 text-white",
+};
 import { SideChatPanel } from "./SideChatPanel";
 import { UploadClipModal } from "./UploadClipModal";
 import type {
@@ -55,7 +73,7 @@ import type {
   SystemLogDTO,
 } from "./types";
 
-type ActiveTab = "curated" | "alerts" | "system";
+type ActiveTab = "alerts" | "memory" | "frames" | "selection" | "events" | "system";
 
 interface ScenarioProgress {
   title: string;
@@ -115,7 +133,10 @@ export function MissionControlDashboard() {
     [],
   );
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("curated");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("alerts");
+  const [chatOpen, setChatOpen] = useState(true);
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<number[]>([]);
+  const [frameSearchInput, setFrameSearchInput] = useState("");
   const [pipelineState, setPipelineState] = useState<
     "IDLE" | "EXTRACTING" | "ANALYZING" | "COMPLETED" | "ERROR"
   >("IDLE");
@@ -743,6 +764,7 @@ export function MissionControlDashboard() {
       const data = await res.json();
       const matched: FrameDTO[] = data.frames ?? [];
       setFilterFrameIds(matched.map((f) => f.id));
+      setActiveTab("frames");
       setFilterBanner(`"${query}" (${matched.length} frames)`);
     }
   };
@@ -756,6 +778,7 @@ export function MissionControlDashboard() {
   const handleHighlightFrames = (frameIds: number[], label: string) => {
     setFilterFrameIds(frameIds);
     setFilterBanner(label);
+    setActiveTab("frames");
   };
 
   const handleSelectFrameById = (frameId: number) => {
@@ -782,175 +805,181 @@ export function MissionControlDashboard() {
     return counts;
   }, [alerts]);
 
+  const severityRank: Record<string, number> = { CRITICAL: 3, HIGH: 2, MEDIUM: 1, INFO: 0 };
+  const sortedAlerts = [...alerts].sort(
+    (a, b) => b.simulatedTimestamp.localeCompare(a.simulatedTimestamp),
+  );
+  const topAlert = sortedAlerts
+    .filter((a) => (severityRank[a.severity] ?? 0) >= 2 && !dismissedAlertIds.includes(a.id))[0];
+  const criticalCount = alerts.filter((a) => a.severity === "CRITICAL").length;
+
+  const tabs: Array<{ id: ActiveTab; label: string; count?: number; tone?: "alert" }> = [
+    { id: "alerts", label: "Alerts", count: alerts.length, tone: alerts.length > 0 ? "alert" : undefined },
+    { id: "memory", label: "Day memory", count: entitySightings.filter((e) => /^[a-z]+-\d{8}-\d+$/.test(e.entityKey)).length },
+    { id: "frames", label: "Frames", count: frames.length },
+    { id: "selection", label: "Frame selection" },
+    { id: "events", label: "Event log", count: curatedLogs.length },
+    { id: "system", label: "System trace" },
+  ];
+
+  const secondaryBtn =
+    "inline-flex h-8 items-center gap-1.5 rounded-md border border-[#222a36] bg-[#121821] px-3 text-[13px] text-slate-200 transition-colors hover:border-[#2e3848] hover:bg-[#161e29] disabled:pointer-events-none disabled:opacity-40";
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#0a0e14] text-slate-100">
-      {/* Top Bar */}
-      <header className="border-b border-[#1c2330] bg-[#0d1219] px-4 py-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="text-sm font-semibold text-slate-100">
-              FlytBase Security Analyst
-            </h1>
-            <span className="h-3.5 w-px bg-[#232c3b]" />
-            <span
-              className={`font-mono text-xs ${
-                isBusy
-                  ? "text-cyan-400"
-                  : pipelineState === "ERROR"
-                    ? "text-red-400"
-                    : "text-slate-400"
-              }`}
-            >
-              {statusMessage}
-            </span>
+    <div className="flex h-screen flex-col overflow-hidden bg-[#0b0f15] text-[13px] text-slate-200">
+      {/* Top bar */}
+      <header className="flex h-14 shrink-0 items-center gap-4 border-b border-[#1a212c] bg-[#0d121a] px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cyan-500/15 text-cyan-300">
+            <ShieldAlert className="h-4 w-4" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => handleRunScenario("FORD_MULTI_VISIT")}
-              className="inline-flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-45"
-            >
-              <Truck className="h-3.5 w-3.5" />
-              Simulate Ford F150
-            </button>
-
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => handleRunScenario("MIDNIGHT_LOITERING")}
-              className="inline-flex items-center gap-1.5 rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-45"
-            >
-              <ShieldAlert className="h-3.5 w-3.5" />
-              Simulate Midnight Loitering
-            </button>
-
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => setUploadOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded border border-[#232c3b] bg-[#141b26] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#1b2433] disabled:opacity-45"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Upload clip
-            </button>
-
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center gap-1.5 rounded border border-[#232c3b] bg-[#0a0e14] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-red-500/50 hover:text-red-200"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
-            </button>
+          <div className="min-w-0 leading-tight">
+            <div className="text-sm font-semibold text-slate-100">Security Analyst</div>
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isBusy ? "animate-pulse bg-cyan-400" : pipelineState === "ERROR" ? "bg-red-400" : "bg-emerald-400"
+                }`}
+              />
+              <span className="truncate">{statusMessage}</span>
+            </div>
           </div>
         </div>
 
-        {/* Telemetry Strip */}
-        <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-[#161c27] pt-2 font-mono text-[11px] tabular-nums text-slate-400">
-          <span>
-            DRONE{" "}
-            <strong className="font-medium text-slate-200">
-              {liveTelemetry?.droneId ?? "FLYT-DOCK-01"}
-            </strong>
-          </span>
-          <span>
-            ZONE{" "}
-            <strong className="font-medium text-slate-200">
-              {liveTelemetry ? `${liveTelemetry.zoneName} (${liveTelemetry.zone})` : "DOCK"}
-            </strong>
-          </span>
-          <span>
-            CLOCK{" "}
-            <strong className="font-medium text-slate-200">
-              {liveTelemetry
-                ? formatShortSimTime(liveTelemetry.simulatedTimestamp)
-                : "--:--:--"}
-            </strong>
-          </span>
-          <span>
-            ALT{" "}
-            <strong className="font-medium text-slate-200">
-              {liveTelemetry ? `${liveTelemetry.altitudeM}m` : "0.0m"}
-            </strong>
-          </span>
-          <span>
-            GPS{" "}
-            <strong className="font-medium text-slate-200">
-              {liveTelemetry
-                ? `${liveTelemetry.lat.toFixed(4)}, ${liveTelemetry.lng.toFixed(4)}`
-                : "—"}
-            </strong>
-          </span>
-          <span className="ml-auto">
-            INDEXED FRAMES{" "}
-            <strong className="font-medium text-slate-100">
-              {frames.length}
-            </strong>
-          </span>
+        <div className="hidden items-center gap-4 border-l border-[#1a212c] pl-4 font-mono text-[11px] tabular-nums text-slate-500 xl:flex">
+          <span>{liveTelemetry?.droneId ?? "FLYT-DOCK-01"}</span>
+          <span className="text-slate-300">{liveTelemetry ? liveTelemetry.zoneName : "Docked"}</span>
+          <span className="text-slate-300">{liveTelemetry ? formatShortSimTime(liveTelemetry.simulatedTimestamp) : "--:--:--"}</span>
+          {liveTelemetry && <span>{liveTelemetry.altitudeM}m</span>}
+        </div>
+
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" disabled={isBusy} onClick={() => handleRunScenario("FORD_MULTI_VISIT")} className={secondaryBtn}>
+            <Truck className="h-3.5 w-3.5 text-slate-400" />
+            Ford F150 patrols
+          </button>
+          <button type="button" disabled={isBusy} onClick={() => handleRunScenario("MIDNIGHT_LOITERING")} className={secondaryBtn}>
+            <Moon className="h-3.5 w-3.5 text-slate-400" />
+            Midnight loitering
+          </button>
+          <button type="button" disabled={isBusy} onClick={() => setUploadOpen(true)} className={secondaryBtn}>
+            <Upload className="h-3.5 w-3.5 text-slate-400" />
+            Upload
+          </button>
+          <button
+            type="button"
+            onClick={handleReset}
+            title="Clear all patrols, frames and alerts"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-slate-400 hover:bg-[#161e29] hover:text-slate-200"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset
+          </button>
+
+          <span className="mx-1 h-5 w-px bg-[#1a212c]" />
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("alerts")}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] ${
+              criticalCount > 0
+                ? "bg-red-500/15 text-red-200 hover:bg-red-500/25"
+                : alerts.length > 0
+                  ? "bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                  : "text-slate-400 hover:bg-[#161e29]"
+            }`}
+            title="Alerts"
+          >
+            <Bell className="h-3.5 w-3.5" />
+            {alerts.length}
+          </button>
+          <button
+            type="button"
+            onClick={() => setChatOpen((v) => !v)}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium ${
+              chatOpen ? "bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25" : "bg-cyan-600 text-white hover:bg-cyan-500"
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            Ask analyst
+          </button>
         </div>
       </header>
 
-      {/* Main Split */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_360px]">
-        <main className="min-h-0 space-y-3 overflow-y-auto p-3.5">
+      <div className="flex min-h-0 flex-1">
+        <main className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {pipelineNotice && (
             <div
-              className={`flex items-start justify-between gap-3 rounded border p-2.5 text-xs ${
+              className={`flex items-start justify-between gap-3 rounded-lg border px-3 py-2.5 ${
                 pipelineNotice.isRateLimit
-                  ? "border-amber-500/40 bg-amber-950/35 text-amber-100"
-                  : "border-red-500/40 bg-red-950/35 text-red-100"
+                  ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                  : "border-red-500/30 bg-red-500/10 text-red-100"
               }`}
             >
               <div className="flex items-start gap-2">
-                <AlertTriangle
-                  className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    pipelineNotice.isRateLimit
-                      ? "text-amber-400"
-                      : "text-red-400"
-                  }`}
-                />
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 opacity-80" />
                 <p>{pipelineNotice.message}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPipelineNotice(null)}
-                className="opacity-75 hover:opacity-100"
-                aria-label="Dismiss"
-              >
-                <X className="h-3.5 w-3.5" />
+              <button type="button" onClick={() => setPipelineNotice(null)} className="opacity-60 hover:opacity-100" aria-label="Dismiss">
+                <X className="h-4 w-4" />
               </button>
             </div>
           )}
 
-          {/* Row 1: Camera Feed + Patrol Timeline & Context */}
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1.15fr_0.85fr]">
-            <section className="rounded border border-[#1c2330] bg-[#11161e] p-3">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Camera feed
-                  {scenarioProgress && (
-                    <span className="ml-2 font-mono text-[10px] normal-case tracking-normal text-cyan-300">
-                      {scenarioProgress.clipCount > 1
-                        ? `clip ${scenarioProgress.clipIndex}/${scenarioProgress.clipCount} · `
-                        : ""}
-                      {scenarioProgress.clipLabel}
-                    </span>
-                  )}
-                </span>
-                {videoSourceMode && (
-                  <span className="font-mono text-[10px] text-slate-400">
-                    {videoSourceMode === "REAL_MP4"
-                      ? "clip: mp4"
-                      : videoSourceMode === "CUSTOM_UPLOAD"
-                        ? "clip: upload"
-                        : "clip: synthetic"}
-                  </span>
-                )}
+          {topAlert && (
+            <div
+              className={`flex items-center gap-3 rounded-lg border px-3.5 py-2.5 ${
+                topAlert.severity === "CRITICAL"
+                  ? "border-red-500/40 bg-red-500/10"
+                  : "border-orange-500/35 bg-orange-500/10"
+              }`}
+            >
+              <span
+                className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                  topAlert.severity === "CRITICAL" ? "bg-red-500 text-white" : "bg-orange-500 text-white"
+                }`}
+              >
+                {topAlert.severity}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium text-slate-100">{topAlert.title}</div>
+                <div className="truncate text-[12px] text-slate-400">
+                  {formatShortSimTime(topAlert.simulatedTimestamp)} · {zoneLabel(topAlert.zone)} · {topAlert.recommendation}
+                </div>
               </div>
+              {topAlert.frameId && (
+                <button type="button" onClick={() => handleSelectFrameById(topAlert.frameId!)} className={secondaryBtn}>
+                  View evidence
+                </button>
+              )}
+              <button type="button" onClick={() => setActiveTab("alerts")} className={secondaryBtn}>
+                All alerts
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedAlertIds((ids) => [...ids, topAlert.id])}
+                className="text-slate-500 hover:text-slate-200"
+                aria-label="Dismiss"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
-              <div className="relative aspect-video overflow-hidden rounded border border-[#1c2330] bg-black">
+          {/* Live view */}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+            <section className="overflow-hidden rounded-lg border border-[#1a212c] bg-[#0f141b]">
+              <div className="flex h-10 items-center justify-between border-b border-[#1a212c] px-3.5">
+                <span className="font-medium text-slate-200">Camera</span>
+                <span className="text-[12px] text-slate-500">
+                  {scenarioProgress
+                    ? `${scenarioProgress.clipCount > 1 ? `Clip ${scenarioProgress.clipIndex} of ${scenarioProgress.clipCount} · ` : ""}${scenarioProgress.clipLabel}`
+                    : videoSourceMode === "CUSTOM_UPLOAD"
+                      ? "Uploaded clip"
+                      : "Idle"}
+                </span>
+              </div>
+              <div className="relative aspect-video bg-black">
                 {activeVideoUrl ? (
                   <video
                     ref={videoRef}
@@ -965,305 +994,307 @@ export function MissionControlDashboard() {
                     className="h-full w-full object-cover"
                   />
                 ) : activeFramePreview ? (
-                  <img
-                    src={activeFramePreview}
-                    alt="Active analyzed frame"
-                    className="h-full w-full object-cover"
-                  />
+                  <img src={activeFramePreview} alt="Active analyzed frame" className="h-full w-full object-cover" />
                 ) : (
-                  <div className="flex h-full flex-col items-center justify-center gap-1.5 text-slate-500">
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500">
                     <Play className="h-6 w-6 text-slate-700" />
-                    <span className="text-xs">No active feed</span>
+                    <span>Run a patrol or upload a clip to start</span>
                   </div>
                 )}
-
                 {liveTelemetry && (
-                  <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
-                    {liveTelemetry.zone} {formatShortSimTime(liveTelemetry.simulatedTimestamp)} {liveTelemetry.altitudeM}m
+                  <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/70 px-2 py-1 font-mono text-[11px] text-slate-100 backdrop-blur-sm">
+                    {liveTelemetry.zoneName} · {formatShortSimTime(liveTelemetry.simulatedTimestamp)} · {liveTelemetry.altitudeM}m
                   </div>
                 )}
               </div>
-
               {latestSummary && (
-                <div className="mt-2 border-t border-[#1c2330] pt-2 text-xs text-slate-200">
-                  <span className="font-mono text-[10px] uppercase text-emerald-400">
-                    Summary{" "}
-                  </span>
+                <p className="border-t border-[#1a212c] px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-300">
+                  <span className="mr-1.5 text-slate-500">Last patrol</span>
                   {latestSummary}
-                </div>
+                </p>
               )}
             </section>
 
-            {/* Site plan + Patrols & Active Context */}
-            <section className="flex flex-col gap-2.5 rounded border border-[#1c2330] bg-[#11161e] p-3">
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                    Site plan
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-500">
-                    {SITE.name}
-                  </span>
+            <div className="flex min-w-0 flex-col gap-4">
+              <section className="overflow-hidden rounded-lg border border-[#1a212c] bg-[#0f141b]">
+                <div className="flex h-10 items-center justify-between border-b border-[#1a212c] px-3.5">
+                  <span className="font-medium text-slate-200">Site</span>
+                  <span className="text-[12px] text-slate-500">{SITE.name}</span>
                 </div>
-                <div className="overflow-hidden rounded border border-[#1c2330]">
+                <div className="p-2">
                   <SitePlanMap
                     activeZone={isBusy ? (liveTelemetry?.zone ?? null) : null}
                     alertCounts={zoneAlertCounts}
                     frameCounts={zoneFrameCounts}
                   />
                 </div>
-              </div>
+              </section>
 
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Patrol timeline
-                </span>
-                <span className="font-mono text-[11px] text-slate-500">
-                  {missions.length} patrol(s)
-                </span>
-              </div>
-
-              <div className="max-h-40 space-y-1.5 overflow-y-auto">
-                {missions.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-slate-500">
-                    No patrols recorded
-                  </p>
-                ) : (
-                  missions.map((m) => {
-                    const missionAlerts = alerts.filter(
-                      (a) => a.missionId === m.id,
-                    );
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          const ids = frames
-                            .filter((f) => f.missionId === m.id)
-                            .map((f) => f.id);
-                          handleHighlightFrames(
-                            ids,
-                            `${m.zone} (${ids.length} frames)`,
-                          );
-                        }}
-                        className="w-full rounded border border-[#1c2330] bg-[#0a0e14] p-2 text-left hover:border-cyan-500/40"
-                      >
-                        <div className="flex items-center justify-between font-mono text-[11px]">
-                          <span className="text-slate-200">
-                            {formatShortSimTime(m.startedAtSim)} {m.zone}
-                          </span>
-                          <span
-                            className={
-                              missionAlerts.length > 0
-                                ? "text-red-400"
-                                : m.status === "COMPLETED"
-                                  ? "text-emerald-400"
-                                  : "text-cyan-400"
-                            }
-                          >
-                            {missionAlerts.length > 0
-                              ? `${missionAlerts.length} alert`
-                              : m.status.toLowerCase()}
-                          </span>
-                        </div>
-                        <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">
-                          {m.oneSentenceSummary ?? m.title}
-                        </p>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className="mt-auto border-t border-[#1c2330] pt-2.5 text-xs">
-                <div className="font-mono text-[10px] uppercase text-slate-400">
-                  Active clip context
+              <section className="flex-1 rounded-lg border border-[#1a212c] bg-[#0f141b]">
+                <div className="flex h-10 items-center justify-between border-b border-[#1a212c] px-3.5">
+                  <span className="font-medium text-slate-200">{isBusy ? "Now analysing" : "Patrols today"}</span>
+                  <span className="text-[12px] text-slate-500">{missions.length} patrol{missions.length === 1 ? "" : "s"}</span>
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                  {liveClipContext.runningNarrative || "Waiting for clip frames."}
-                </p>
-                {Object.values(liveClipContext.entityDwellMap).length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {Object.values(liveClipContext.entityDwellMap).map((ent) => (
-                      <span
-                        key={ent.trackId}
-                        className="rounded border border-[#232c3b] bg-[#0a0e14] px-2 py-0.5 font-mono text-[10px] text-slate-300"
-                        title={ent.appearance}
-                      >
-                        <span className="text-slate-500">{ent.trackId}</span>
-                        {ent.entityKey && (
-                          <span className="text-cyan-300"> → {entityTag(ent.entityKey)}</span>
-                        )}{" "}
-                        {ent.displayLabel} · {ent.dwellSeconds}s
-                      </span>
-                    ))}
+                {isBusy ? (
+                  <div className="space-y-2 p-3.5">
+                    <p className="leading-relaxed text-slate-300">
+                      {liveClipContext.runningNarrative || "Waiting for the first analysed frame…"}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.values(liveClipContext.entityDwellMap).map((ent) => (
+                        <span key={ent.trackId} title={ent.appearance} className="rounded-md bg-[#151c26] px-2 py-1 text-[12px] text-slate-300">
+                          <span className="font-mono text-cyan-300">{ent.entityKey ? entityTag(ent.entityKey) : ent.trackId}</span>{" "}
+                          {ent.displayLabel} · {ent.dwellSeconds}s
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                )}
-
-              </div>
-            </section>
-          </div>
-
-          {/* Cross-patrol day memory */}
-          <DayMemoryPanel
-            missions={missions}
-            entities={entitySightings}
-            frames={frames}
-            alerts={alerts}
-            onHighlightFrames={handleHighlightFrames}
-          />
-
-          {/* Row 2: Logs & Alerts */}
-          <section className="rounded border border-[#1c2330] bg-[#11161e]">
-            <div className="flex items-center gap-1 border-b border-[#1c2330] px-3 py-1.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab("curated")}
-                className={`rounded px-2.5 py-1 text-xs font-medium ${
-                  activeTab === "curated"
-                    ? "bg-[#1b2433] text-slate-100"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                Curated log ({curatedLogs.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("alerts")}
-                className={`rounded px-2.5 py-1 text-xs font-medium ${
-                  activeTab === "alerts"
-                    ? "bg-red-950/60 text-red-200"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                Alerts ({alerts.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("system")}
-                className={`rounded px-2.5 py-1 text-xs font-medium ${
-                  activeTab === "system"
-                    ? "bg-[#1b2433] text-slate-100"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                System log ({systemLogs.length})
-              </button>
-            </div>
-
-            <div className="max-h-60 overflow-y-auto p-3">
-              {activeTab === "curated" && (
-                <div className="space-y-1.5">
-                  {curatedLogs.length === 0 ? (
-                    <p className="text-xs text-slate-500">No curated events.</p>
-                  ) : (
-                    curatedLogs.map((log) => (
-                      <div
-                        key={log.id}
-                        className="flex items-center justify-between gap-3 rounded border border-[#1c2330] bg-[#0a0e14] px-3 py-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {log.category === "NORMAL" ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                          ) : log.category === "VEHICLE" ? (
-                            <Truck className="h-3.5 w-3.5 shrink-0 text-blue-400" />
-                          ) : (
-                            <UserCheck className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                          )}
-                          <div>
-                            <span className="font-mono text-[11px] text-slate-500">
-                              {formatShortSimTime(log.simulatedTimestamp)}{" "}
-                              {log.zone}
-                            </span>
-                            <p className="text-slate-200">{log.summary}</p>
-                          </div>
-                        </div>
-                        {log.linkedFrameId && (
+                ) : missions.length === 0 ? (
+                  <p className="p-3.5 text-slate-500">No patrols yet.</p>
+                ) : (
+                  <ul className="divide-y divide-[#1a212c]">
+                    {missions.map((m) => {
+                      const n = alerts.filter((a) => a.missionId === m.id).length;
+                      return (
+                        <li key={m.id}>
                           <button
                             type="button"
-                            onClick={() =>
-                              handleSelectFrameById(log.linkedFrameId!)
-                            }
-                            className="shrink-0 font-mono text-[11px] text-cyan-400 hover:underline"
+                            onClick={() => {
+                              const ids = frames.filter((f) => f.missionId === m.id).map((f) => f.id);
+                              handleHighlightFrames(ids, `${zoneLabel(m.zone)} patrol at ${formatShortSimTime(m.startedAtSim).slice(0, 5)}`);
+                            }}
+                            className="flex w-full items-center gap-3 px-3.5 py-2 text-left hover:bg-[#131a23]"
                           >
+                            <span className="w-11 shrink-0 font-mono text-[12px] text-slate-400">{formatShortSimTime(m.startedAtSim).slice(0, 5)}</span>
+                            <span className="min-w-0 flex-1 truncate text-slate-200">{zoneLabel(m.zone)}</span>
+                            {n > 0 ? (
+                              <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] text-red-300">{n} alert{n === 1 ? "" : "s"}</span>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">{m.status === "COMPLETED" ? "clear" : "running"}</span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          </div>
+
+          {/* Workspace */}
+          <section className="rounded-lg border border-[#1a212c] bg-[#0f141b]">
+            <div className="flex items-center gap-1 overflow-x-auto border-b border-[#1a212c] px-2">
+              {tabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={`relative flex h-10 shrink-0 items-center gap-1.5 px-3 text-[13px] ${
+                    activeTab === t.id ? "text-slate-100" : "text-slate-500 hover:text-slate-300"
+                  }`}
+                >
+                  {t.label}
+                  {typeof t.count === "number" && t.count > 0 && (
+                    <span
+                      className={`rounded px-1.5 text-[11px] ${
+                        t.tone === "alert" ? "bg-red-500/20 text-red-300" : "bg-[#1a212c] text-slate-400"
+                      }`}
+                    >
+                      {t.count}
+                    </span>
+                  )}
+                  {activeTab === t.id && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-cyan-400" />}
+                </button>
+              ))}
+            </div>
+
+            <div className="p-3.5">
+              {activeTab === "alerts" &&
+                (sortedAlerts.length === 0 ? (
+                  <p className="py-6 text-center text-slate-500">No alerts raised. Alerts appear here the moment a rule fires.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {sortedAlerts.map((alert) => (
+                      <li
+                        key={alert.id}
+                        className={`rounded-lg border border-[#1a212c] border-l-[3px] bg-[#0b0f15] px-3.5 py-3 ${
+                          SEVERITY_BORDER[alert.severity] ?? SEVERITY_BORDER.INFO
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${SEVERITY_PILL[alert.severity] ?? SEVERITY_PILL.INFO}`}>
+                            {alert.severity}
+                          </span>
+                          <span className="font-medium text-slate-100">{alert.title}</span>
+                          <span className="ml-auto text-[12px] text-slate-500">
+                            {formatShortSimTime(alert.simulatedTimestamp)} · {zoneLabel(alert.zone)}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 leading-relaxed text-slate-400">{alert.reasoning}</p>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-slate-200">
+                            <span className="text-slate-500">Action · </span>
+                            {alert.recommendation}
+                          </p>
+                          {alert.frameId && (
+                            <button type="button" onClick={() => handleSelectFrameById(alert.frameId!)} className="text-[12px] text-cyan-300 hover:underline">
+                              View frame #{alert.frameId}
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ))}
+
+              {activeTab === "memory" && (
+                <DayMemoryPanel
+                  missions={missions}
+                  entities={entitySightings}
+                  frames={frames}
+                  alerts={alerts}
+                  onHighlightFrames={handleHighlightFrames}
+                />
+              )}
+
+              {activeTab === "selection" && <FrameSelectionPanel runs={selectionRuns} onInspect={setInspectTarget} />}
+
+              {activeTab === "frames" && (
+                <div>
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleDirectSearch(frameSearchInput.trim());
+                      }}
+                      className="relative w-full max-w-xs"
+                    >
+                      <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-500" />
+                      <input
+                        value={frameSearchInput}
+                        onChange={(e) => setFrameSearchInput(e.target.value)}
+                        placeholder="Search frames: truck, MAIN_GATE, 00:01"
+                        className="h-8 w-full rounded-md border border-[#222a36] bg-[#0b0f15] pl-8 pr-2 text-[13px] text-slate-100 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+                      />
+                    </form>
+                    {["truck", "person", "MAIN_GATE", "GARAGE"].map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => {
+                          setFrameSearchInput(tag);
+                          void handleDirectSearch(tag);
+                        }}
+                        className={`h-7 rounded-md px-2 text-[12px] ${
+                          activeSearchQuery === tag ? "bg-cyan-500/15 text-cyan-200" : "text-slate-400 hover:bg-[#161e29] hover:text-slate-200"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                    {filterBanner && (
+                      <span className="ml-auto flex items-center gap-2 rounded-md bg-cyan-500/10 px-2 py-1 text-[12px] text-cyan-200">
+                        {filterBanner}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFrameSearchInput("");
+                            handleClearFilter();
+                          }}
+                          className="text-cyan-300 hover:text-white"
+                          aria-label="Clear filter"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  {displayedFrames.length === 0 ? (
+                    <p className="py-6 text-center text-slate-500">
+                      {frames.length === 0 ? "No frames indexed yet." : "No frames match this filter."}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-4">
+                      {displayedFrames.map((frame) => {
+                        const tags = [...new Set(frame.objects.map((o) => (o.entityKey ? entityTag(o.entityKey) : null)).filter(Boolean))];
+                        const frameAlert = alerts.some((a) => a.frameId === frame.id);
+                        return (
+                          <button
+                            key={frame.id}
+                            type="button"
+                            onClick={() => setInspectTarget({ kind: "frame", frameId: frame.id })}
+                            className={`group overflow-hidden rounded-lg border bg-[#0b0f15] text-left transition-colors ${
+                              frameAlert ? "border-red-500/50" : "border-[#1a212c] hover:border-[#2e3848]"
+                            }`}
+                          >
+                            <div className="relative aspect-video bg-black">
+                              <img src={frame.thumbnailDataUrl} alt={frame.sceneCaption} className="h-full w-full object-cover" />
+                              <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-slate-100">
+                                {formatShortSimTime(frame.simulatedTimestamp)}
+                              </span>
+                              {tags.length > 0 && (
+                                <span className="absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-cyan-300">
+                                  {tags.join(" ")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="px-2.5 py-2">
+                              <div className="flex items-center justify-between text-[11px] text-slate-500">
+                                <span>{zoneLabel(frame.zone)}</span>
+                                <span>#{frame.id}</span>
+                              </div>
+                              <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-slate-300">{frame.sceneCaption}</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === "events" &&
+                (curatedLogs.length === 0 ? (
+                  <p className="py-6 text-center text-slate-500">No events yet.</p>
+                ) : (
+                  <ul className="divide-y divide-[#1a212c]">
+                    {curatedLogs.map((log) => (
+                      <li key={log.id} className="flex items-start gap-3 py-2.5">
+                        {log.category === "NORMAL" ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400/80" />
+                        ) : log.category === "VEHICLE" ? (
+                          <Truck className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                        ) : (
+                          <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-400/80" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[12px] text-slate-500">
+                            {formatShortSimTime(log.simulatedTimestamp)} · {zoneLabel(log.zone)}
+                          </div>
+                          <p className="text-slate-200">{log.summary}</p>
+                        </div>
+                        {log.linkedFrameId && (
+                          <button type="button" onClick={() => handleSelectFrameById(log.linkedFrameId!)} className="shrink-0 text-[12px] text-cyan-300 hover:underline">
                             #{log.linkedFrameId}
                           </button>
                         )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {activeTab === "alerts" && (
-                <div className="space-y-2">
-                  {alerts.length === 0 ? (
-                    <p className="text-xs text-slate-500">No alerts raised.</p>
-                  ) : (
-                    alerts.map((alert) => (
-                      <div
-                        key={alert.id}
-                        className={`rounded border p-2.5 text-xs ${
-                          SEVERITY_STYLES[alert.severity] ??
-                          SEVERITY_STYLES.INFO
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 font-medium">
-                            <span className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px]">
-                              {alert.severity}
-                            </span>
-                            <span>{alert.title}</span>
-                          </div>
-                          <div className="flex items-center gap-2 font-mono text-[11px] opacity-85">
-                            <span>
-                              {alert.zone}{" "}
-                              {formatShortSimTime(alert.simulatedTimestamp)}
-                            </span>
-                            {alert.frameId && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleSelectFrameById(alert.frameId!)
-                                }
-                                className="text-cyan-300 hover:underline"
-                              >
-                                #{alert.frameId}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <p className="mt-1 opacity-90">{alert.reasoning}</p>
-                        <p className="mt-1 text-[11px] opacity-85">
-                          Action: {alert.recommendation}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
+                      </li>
+                    ))}
+                  </ul>
+                ))}
 
               {activeTab === "system" && (
-                <div className="space-y-1 font-mono text-[11px]">
+                <div className="max-h-[420px] space-y-1 overflow-y-auto font-mono text-[11px]">
                   {systemLogs.length === 0 ? (
-                    <p className="text-slate-500">No system trace yet.</p>
+                    <p className="text-slate-500">No trace yet.</p>
                   ) : (
                     systemLogs.map((log, i) => (
-                      <div
-                        key={log.id ?? `${i}-${log.stepType}`}
-                        className="flex items-start gap-2 py-0.5"
-                      >
-                        <span
-                          className={`mt-0.5 shrink-0 rounded border px-1.5 text-[9px] ${
-                            STEP_BADGE_COLORS[log.stepType] ??
-                            STEP_BADGE_COLORS.DB_INDEX
-                          }`}
-                        >
+                      <div key={log.id ?? `${i}-${log.stepType}`} className="flex items-start gap-2 py-0.5">
+                        <span className={`mt-0.5 shrink-0 rounded border px-1.5 text-[9px] ${STEP_BADGE_COLORS[log.stepType] ?? STEP_BADGE_COLORS.DB_INDEX}`}>
                           {log.stepType}
                         </span>
-                        <span className="text-slate-500">
-                          {log.frameNumber != null ? `F${log.frameNumber}` : "--"}
-                        </span>
+                        <span className="text-slate-500">{log.frameNumber != null ? `F${log.frameNumber}` : "--"}</span>
                         <span className="text-slate-300">{log.message}</span>
                       </div>
                     ))
@@ -1273,104 +1304,21 @@ export function MissionControlDashboard() {
               )}
             </div>
           </section>
-
-          {/* Frame selection: every sampled candidate and its fate */}
-          <FrameSelectionPanel
-            runs={selectionRuns}
-            onInspect={setInspectTarget}
-          />
-
-          {/* Row 3: Frame Index */}
-          <section className="rounded border border-[#1c2330] bg-[#11161e] p-3">
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                <Camera className="h-3.5 w-3.5 text-slate-400" />
-                Frame index ({displayedFrames.length})
-              </div>
-              {filterBanner && (
-                <div className="flex items-center gap-2 font-mono text-[11px] text-cyan-300">
-                  <span>{filterBanner}</span>
-                  <button
-                    type="button"
-                    onClick={handleClearFilter}
-                    className="underline hover:text-white"
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {displayedFrames.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-500">
-                {frames.length === 0
-                  ? "No frames indexed."
-                  : "No frames match the active filter."}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-                {displayedFrames.map((frame) => (
-                  <button
-                    key={frame.id}
-                    type="button"
-                    onClick={() =>
-                      setInspectTarget({ kind: "frame", frameId: frame.id })
-                    }
-                    className="overflow-hidden rounded border border-[#1c2330] bg-[#0a0e14] text-left hover:border-cyan-500/50"
-                  >
-                    <div className="relative aspect-video bg-black">
-                      <img
-                        src={frame.thumbnailDataUrl}
-                        alt={frame.sceneCaption}
-                        className="h-full w-full object-cover"
-                      />
-                      <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
-                        #{frame.id} {formatShortSimTime(frame.simulatedTimestamp)}
-                      </span>
-                    </div>
-                    <div className="p-2">
-                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
-                        <span>{frame.zone}</span>
-                        <span>sharp {frame.sharpnessScore}</span>
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">
-                        {frame.sceneCaption}
-                      </p>
-                      {frame.objects.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {frame.objects.slice(0, 2).map((o, idx) => (
-                            <span
-                              key={idx}
-                              className="rounded border border-[#232c3b] bg-[#11161e] px-1.5 py-0.5 text-[10px] text-slate-300"
-                            >
-                              {o.label}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
         </main>
 
-        <SideChatPanel
-          frames={frames}
-          activeSearchQuery={activeSearchQuery}
-          onDirectSearch={handleDirectSearch}
-          onClearFilter={handleClearFilter}
-          onHighlightFrames={handleHighlightFrames}
-          onSelectFrameById={handleSelectFrameById}
-        />
+        {chatOpen && (
+          <aside className="hidden w-[400px] shrink-0 border-l border-[#1a212c] bg-[#0d121a] lg:block">
+            <SideChatPanel
+              frames={frames}
+              onHighlightFrames={handleHighlightFrames}
+              onSelectFrameById={handleSelectFrameById}
+              onClose={() => setChatOpen(false)}
+            />
+          </aside>
+        )}
       </div>
 
-      <UploadClipModal
-        open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
-        onSubmit={handleCustomUpload}
-      />
+      <UploadClipModal open={uploadOpen} onClose={() => setUploadOpen(false)} onSubmit={handleCustomUpload} />
 
       <FrameDetailModal
         target={inspectTarget}

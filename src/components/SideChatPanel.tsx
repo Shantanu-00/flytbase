@@ -2,14 +2,15 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Filter,
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
   Loader2,
-  Search,
-  Send,
-  Wrench,
+  SquarePen,
+  Square,
   X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -30,23 +31,15 @@ function citedFrameIds(text: string): number[] {
   return [...new Set([...text.matchAll(FRAME_CITATION)].map((m) => Number(m[1])))];
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  get_day_memory: "day memory",
-  search_frames: "frame search",
-  correlate_entity: "entity lookup",
-  get_alerts: "alerts",
-  get_missions_and_logs: "patrol logs",
-  zoom_on_object: "SAM 3.1 zoom",
+/** Present-tense (running) and past-tense (done) labels per tool. */
+const TOOL_LABELS: Record<string, { running: string; done: string }> = {
+  get_day_memory: { running: "Reading day memory", done: "Read day memory" },
+  search_frames: { running: "Searching frames", done: "Searched frames" },
+  correlate_entity: { running: "Looking up entity", done: "Looked up entity" },
+  get_alerts: { running: "Checking alerts", done: "Checked alerts" },
+  get_missions_and_logs: { running: "Reading patrol logs", done: "Read patrol logs" },
+  zoom_on_object: { running: "Tracking object", done: "Tracked object" },
 };
-
-interface SideChatPanelProps {
-  frames: FrameDTO[];
-  activeSearchQuery: string;
-  onDirectSearch: (query: string) => void;
-  onClearFilter: () => void;
-  onHighlightFrames: (frameIds: number[], label: string) => void;
-  onSelectFrameById: (frameId: number) => void;
-}
 
 const SUGGESTED_QUESTIONS = [
   "What happened today?",
@@ -55,63 +48,173 @@ const SUGGESTED_QUESTIONS = [
   "Zoom in on the number plate of the truck at the main gate",
 ];
 
-const QUICK_FILTERS = ["truck", "person", "MAIN_GATE", "GARAGE", "00:01"];
+const MAX_CHARS = 2000;
+const CHAR_HINT_THRESHOLD = 1800;
+const NEAR_BOTTOM_PX = 80;
+const MAX_TEXTAREA_ROWS = 5;
+const TEXTAREA_LINE_PX = 20;
+
+interface SideChatPanelProps {
+  frames: FrameDTO[];
+  onHighlightFrames: (frameIds: number[], label: string) => void;
+  onSelectFrameById: (frameId: number) => void;
+  onClose: () => void;
+}
+
+interface ToolPartShape {
+  type: string;
+  state?: string;
+  input?: { target?: string; frameId?: number };
+  output?: {
+    totalMatches?: number;
+    frames?: Array<{ frameId: number }>;
+  };
+  errorText?: string;
+}
+
+function TypingIndicator() {
+  return (
+    <div className="flex items-center gap-1 py-1" aria-label="Analyst is typing">
+      {[0, 150, 300].map((delay) => (
+        <span
+          key={delay}
+          className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-500"
+          style={{ animationDelay: `${delay}ms`, animationDuration: "1s" }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function AssistantAvatar() {
+  return (
+    <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-cyan-500/15 text-[10px] font-semibold text-cyan-300">
+      A
+    </div>
+  );
+}
 
 export function SideChatPanel({
   frames,
-  activeSearchQuery,
-  onDirectSearch,
-  onClearFilter,
   onHighlightFrames,
   onSelectFrameById,
+  onClose,
 }: SideChatPanelProps) {
   const [input, setInput] = useState("");
-  const [searchInput, setSearchInput] = useState(activeSearchQuery);
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [dismissedError, setDismissedError] = useState<Error | null>(null);
 
-  const transport = useMemo(
-    () => new DefaultChatTransport({ api: "/api/chat" }),
-    [],
-  );
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const nearBottomRef = useRef(true);
 
-  const { messages, sendMessage, status, setMessages, error, clearError } =
-    useChat({
-      transport,
-    });
+  const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat" }), []);
 
-  const isStreaming = status === "submitted" || status === "streaming";
+  const { messages, sendMessage, status, setMessages, error, clearError, stop } = useChat({
+    transport,
+  });
 
-  const parsedChatError = useMemo(() => {
-    if (!error) return null;
-    const raw = error.message?.trim();
-    if (!raw) {
-      return "Chat request could not be completed. Try again shortly.";
-    }
+  const isBusy = status === "submitted" || status === "streaming";
+
+  const chatError = useMemo(() => {
+    if (!error || error === dismissedError) return null;
+    const raw = error.message?.trim() ?? "";
+    let message = raw;
     try {
       const json = JSON.parse(raw) as { error?: string };
-      return json.error?.trim() || raw;
+      message = json.error?.trim() || raw;
     } catch {
-      return raw;
+      // not JSON; use raw text
     }
-  }, [error]);
+    const isRateLimit = /\b429\b|rate.?limit|too many requests|quota/i.test(raw);
+    return {
+      isRateLimit,
+      message:
+        message ||
+        (isRateLimit
+          ? "Too many requests. Wait a moment and try again."
+          : "The request could not be completed. Try again."),
+    };
+  }, [error, dismissedError]);
 
-  const frameMap = useMemo(
-    () => new Map(frames.map((f) => [f.id, f])),
-    [frames],
-  );
+  const frameMap = useMemo(() => new Map(frames.map((f) => [f.id, f])), [frames]);
 
-  const handleChatSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed || isStreaming) return;
+  // --- Scrolling ---------------------------------------------------------
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  }, []);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    nearBottomRef.current = near;
+    setIsNearBottom(near);
+  };
+
+  // Follow the stream only when the user is already at the bottom.
+  useEffect(() => {
+    if (nearBottomRef.current) scrollToBottom("auto");
+  }, [messages, status, chatError, scrollToBottom]);
+
+  // --- Composer ----------------------------------------------------------
+
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const max = TEXTAREA_LINE_PX * MAX_TEXTAREA_ROWS + 16;
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, [input]);
+
+  const send = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || isBusy) return;
     clearError();
-    sendMessage({ text: trimmed });
+    setDismissedError(null);
+    nearBottomRef.current = true;
+    setIsNearBottom(true);
+    void sendMessage({ text: trimmed });
+    // Scroll after the user message renders.
+    requestAnimationFrame(() => scrollToBottom("smooth"));
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    send(input);
     setInput("");
   };
 
-  const handleDirectSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onDirectSearch(searchInput.trim());
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if (!input.trim() || isBusy) return;
+      send(input);
+      setInput("");
+    }
   };
+
+  const handleNewChat = () => {
+    if (isBusy) void stop();
+    clearError();
+    setDismissedError(null);
+    setMessages([]);
+    setInput("");
+    nearBottomRef.current = true;
+    setIsNearBottom(true);
+    textareaRef.current?.focus();
+  };
+
+  const dismissError = () => {
+    setDismissedError(error ?? null);
+    clearError();
+  };
+
+  // --- Rendering helpers -------------------------------------------------
 
   const renderAnswer = (text: string) => (
     <ReactMarkdown
@@ -126,7 +229,7 @@ export function SideChatPanel({
               <button
                 type="button"
                 onClick={() => onSelectFrameById(frameId)}
-                className="mx-0.5 inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/10 px-1 py-px font-mono text-[10px] text-cyan-300 hover:bg-cyan-500/20"
+                className="mx-0.5 inline-flex items-center rounded bg-cyan-500/10 px-1.5 py-px align-baseline font-mono text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/20"
               >
                 #{frameId}
                 {matched ? ` ${formatShortSimTime(matched.simulatedTimestamp)}` : ""}
@@ -134,26 +237,42 @@ export function SideChatPanel({
             );
           }
           return (
-            <a href={href} target="_blank" rel="noreferrer" className="text-cyan-300 underline">
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              className="text-cyan-300 underline underline-offset-2"
+            >
               {children}
             </a>
           );
         },
-        p: ({ children }) => <p className="my-1">{children}</p>,
-        ul: ({ children }) => <ul className="my-1 list-disc space-y-0.5 pl-4">{children}</ul>,
-        ol: ({ children }) => <ol className="my-1 list-decimal space-y-0.5 pl-4">{children}</ol>,
-        strong: ({ children }) => <strong className="font-semibold text-slate-50">{children}</strong>,
-        h1: ({ children }) => <div className="mt-1 font-semibold text-slate-100">{children}</div>,
-        h2: ({ children }) => <div className="mt-1 font-semibold text-slate-100">{children}</div>,
-        h3: ({ children }) => <div className="mt-1 font-semibold text-slate-100">{children}</div>,
-        code: ({ children }) => <code className="rounded bg-[#0a0e14] px-1 font-mono text-[10px]">{children}</code>,
+        p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
+        ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-4">{children}</ul>,
+        ol: ({ children }) => <ol className="my-2 list-decimal space-y-1 pl-4">{children}</ol>,
+        li: ({ children }) => <li className="pl-0.5 marker:text-slate-500">{children}</li>,
+        strong: ({ children }) => <strong className="font-semibold text-slate-100">{children}</strong>,
+        h1: ({ children }) => <div className="mb-1 mt-3 font-semibold text-slate-100">{children}</div>,
+        h2: ({ children }) => <div className="mb-1 mt-3 font-semibold text-slate-100">{children}</div>,
+        h3: ({ children }) => <div className="mb-1 mt-3 font-semibold text-slate-100">{children}</div>,
+        code: ({ children }) => (
+          <code className="rounded bg-[#151b24] px-1 py-px font-mono text-[12px] text-slate-200">
+            {children}
+          </code>
+        ),
         table: ({ children }) => (
-          <div className="my-1 overflow-x-auto">
-            <table className="w-full border-collapse text-[10px]">{children}</table>
+          <div className="my-2 overflow-x-auto rounded-lg border border-[#1a212c]">
+            <table className="w-full border-collapse text-[12px]">{children}</table>
           </div>
         ),
-        th: ({ children }) => <th className="border-b border-[#232c3b] px-1 py-0.5 text-left text-slate-300">{children}</th>,
-        td: ({ children }) => <td className="border-b border-[#1c2330] px-1 py-0.5 align-top">{children}</td>,
+        th: ({ children }) => (
+          <th className="border-b border-[#1a212c] px-2 py-1 text-left font-medium text-slate-300">
+            {children}
+          </th>
+        ),
+        td: ({ children }) => (
+          <td className="border-b border-[#1a212c] px-2 py-1 align-top last:border-b-0">{children}</td>
+        ),
       }}
     >
       {linkifyCitations(text)}
@@ -165,18 +284,19 @@ export function SideChatPanel({
     const shown = ids.map((id) => frameMap.get(id)).filter((f): f is FrameDTO => Boolean(f));
     if (shown.length === 0) return null;
     return (
-      <div className="mt-1.5">
-        <div className="grid grid-cols-3 gap-1">
+      <div className="mt-3">
+        <div className="grid grid-cols-3 gap-2">
           {shown.slice(0, 6).map((f) => (
             <button
               key={f.id}
               type="button"
               onClick={() => onSelectFrameById(f.id)}
-              className="group relative overflow-hidden rounded-sm border border-[#1c2330] hover:border-cyan-500/60"
+              className="group relative overflow-hidden rounded-lg border border-[#1a212c] transition-colors hover:border-cyan-500/50"
               title={f.sceneCaption}
             >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={f.thumbnailDataUrl} alt="" className="aspect-video w-full object-cover" />
-              <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 font-mono text-[9px] text-slate-200">
+              <span className="absolute inset-x-0 bottom-0 bg-black/60 px-1.5 py-0.5 text-left font-mono text-[10px] text-slate-200">
                 #{f.id} {formatShortSimTime(f.simulatedTimestamp)}
               </span>
             </button>
@@ -185,285 +305,308 @@ export function SideChatPanel({
         {shown.length > 1 && (
           <button
             type="button"
-            onClick={() => onHighlightFrames(shown.map((f) => f.id), `Cited in chat: ${shown.length} frame(s)`)}
-            className="mt-1 font-mono text-[10px] text-cyan-300 hover:underline"
+            onClick={() =>
+              onHighlightFrames(
+                shown.map((f) => f.id),
+                `Cited in chat: ${shown.length} frame(s)`,
+              )
+            }
+            className="mt-2 text-[12px] text-slate-400 transition-colors hover:text-cyan-300"
           >
-            Show {shown.length} cited frame{shown.length === 1 ? "" : "s"} in grid
+            Show {shown.length} cited frames in grid
           </button>
         )}
       </div>
     );
   };
 
+  const renderToolRow = (part: ToolPartShape, key: string) => {
+    const toolName = part.type.replace("tool-", "");
+    const labels = TOOL_LABELS[toolName] ?? { running: `Running ${toolName}`, done: toolName };
+    const done = part.state === "output-available";
+    const failed = part.state === "output-error";
+    const matchedIds = part.output?.frames?.map((f) => f.frameId) ?? [];
+    const count = part.output?.totalMatches;
+
+    return (
+      <div key={key} className="flex min-w-0 items-center gap-2 text-[12px] text-slate-500">
+        {failed ? (
+          <AlertCircle className="h-3 w-3 shrink-0 text-slate-500" />
+        ) : done ? (
+          <Check className="h-3 w-3 shrink-0 text-slate-500" />
+        ) : (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-cyan-400" />
+        )}
+        <span className="truncate">
+          {failed ? `${labels.running} failed` : done ? labels.done : `${labels.running}…`}
+          {done && typeof count === "number"
+            ? ` · ${count} result${count === 1 ? "" : "s"}`
+            : ""}
+        </span>
+        {done && matchedIds.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              onHighlightFrames(matchedIds, `${toolName}: ${matchedIds.length} frame(s)`)
+            }
+            className="ml-auto shrink-0 text-slate-400 transition-colors hover:text-cyan-300"
+          >
+            Show in grid
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderZoomPart = (part: ToolPartShape & { output?: unknown }, key: string) => {
+    if (part.state === "output-available" && part.output) {
+      return (
+        <div key={key} className="overflow-hidden rounded-lg">
+          <ZoomPlayer result={part.output as ZoomResult} />
+        </div>
+      );
+    }
+    if (part.state === "output-error") {
+      return (
+        <div key={key} className="flex items-center gap-2 text-[12px] text-slate-500">
+          <AlertCircle className="h-3 w-3 shrink-0" />
+          <span className="truncate">Zoom failed{part.errorText ? `: ${part.errorText}` : ""}</span>
+        </div>
+      );
+    }
+    return (
+      <div key={key} className="flex min-w-0 items-center gap-2 text-[12px] text-slate-500">
+        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-cyan-400" />
+        <span className="truncate">
+          Tracking “{part.input?.target ?? "object"}”
+          {part.input?.frameId ? ` in frame #${part.input.frameId}` : ""} with SAM 3.1…
+        </span>
+      </div>
+    );
+  };
+
+  const lastMessage = messages[messages.length - 1];
+  const lastAssistantHasContent =
+    lastMessage?.role === "assistant" &&
+    lastMessage.parts.some(
+      (p) => (p.type === "text" && p.text.trim().length > 0) || p.type.startsWith("tool-"),
+    );
+  const showTyping = isBusy && !lastAssistantHasContent;
+  const showCharHint = input.length >= CHAR_HINT_THRESHOLD;
+
   return (
-    <aside className="flex h-full flex-col border-l border-[#1c2330] bg-[#0d1219]">
-      {/* Frame Filter Bar */}
-      <div className="border-b border-[#1c2330] p-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            Search and query
-          </h2>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                clearError();
-                setMessages([]);
-              }}
-              className="text-[11px] text-slate-400 hover:text-slate-200"
-            >
-              Clear
-            </button>
+    <aside className="flex h-full min-h-0 flex-col bg-[#0b0f15] text-slate-200">
+      {/* Header */}
+      <header className="flex shrink-0 items-center gap-3 border-b border-[#1a212c] px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[13px] font-semibold text-slate-100">Analyst</h2>
+          <p className="truncate text-[12px] text-slate-500">Ask about today&apos;s patrols</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleNewChat}
+          disabled={messages.length === 0 && !chatError}
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-[#151b24] hover:text-slate-200 disabled:pointer-events-none disabled:opacity-40"
+          title="New chat"
+          aria-label="New chat"
+        >
+          <SquarePen className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-[#151b24] hover:text-slate-200"
+          title="Close"
+          aria-label="Close chat"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </header>
+
+      {/* Message list */}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto overscroll-contain px-4 py-4"
+        >
+          {messages.length === 0 ? (
+            <div className="flex flex-col gap-3 pt-2">
+              <p className="text-[13px] leading-relaxed text-slate-400">
+                I can search indexed frames, correlate vehicles and people, explain alerts, and zoom
+                in on objects. Try one of these:
+              </p>
+              <div className="flex flex-col gap-2">
+                {SUGGESTED_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => send(q)}
+                    className="rounded-lg border border-[#1a212c] px-3 py-2 text-left text-[13px] text-slate-300 transition-colors hover:border-[#263040] hover:bg-[#0f141b] hover:text-slate-100 disabled:opacity-50"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {messages.map((message) => {
+                if (message.role === "user") {
+                  const text = message.parts
+                    .map((p) => (p.type === "text" ? p.text : ""))
+                    .join("");
+                  return (
+                    <div key={message.id} className="flex justify-end">
+                      <div className="max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-[#161d27] px-3 py-2 text-[13px] leading-relaxed text-slate-100">
+                        {text}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const fullText = message.parts
+                  .map((p) => (p.type === "text" ? p.text : ""))
+                  .join(" ");
+                const toolParts = message.parts
+                  .map((p, idx) => ({ p, idx }))
+                  .filter(({ p }) => p.type.startsWith("tool-") && p.type !== "tool-zoom_on_object");
+                const isLast = message.id === lastMessage?.id;
+                const isEmpty =
+                  !message.parts.some(
+                    (p) =>
+                      (p.type === "text" && p.text.trim().length > 0) || p.type.startsWith("tool-"),
+                  );
+
+                return (
+                  <div key={message.id} className="flex max-w-[90%] gap-3">
+                    <AssistantAvatar />
+                    <div className="min-w-0 flex-1">
+                      {toolParts.length > 0 && (
+                        <div className="mb-2 flex flex-col gap-1">
+                          {toolParts.map(({ p, idx }) =>
+                            renderToolRow(p as unknown as ToolPartShape, `${message.id}-${idx}`),
+                          )}
+                        </div>
+                      )}
+                      <div className="flex flex-col gap-3 text-[13px] leading-relaxed text-slate-300">
+                        {message.parts.map((part, idx) => {
+                          const key = `${message.id}-${idx}`;
+                          if (part.type === "text") {
+                            return part.text.trim() ? <div key={key}>{renderAnswer(part.text)}</div> : null;
+                          }
+                          if (part.type === "tool-zoom_on_object") {
+                            return renderZoomPart(part as unknown as ToolPartShape, key);
+                          }
+                          return null;
+                        })}
+                      </div>
+                      {renderCitedFrames(citedFrameIds(fullText))}
+                      {isEmpty && !(isBusy && isLast) && (
+                        <p className="text-[13px] text-slate-500">No response was returned.</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {showTyping && (
+                <div className="flex gap-3">
+                  <AssistantAvatar />
+                  <TypingIndicator />
+                </div>
+              )}
+
+              {chatError && (
+                <div
+                  role="alert"
+                  className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${
+                    chatError.isRateLimit
+                      ? "border-amber-500/30 bg-amber-500/5 text-amber-200"
+                      : "border-[#1a212c] bg-[#0f141b] text-slate-400"
+                  }`}
+                >
+                  <AlertCircle
+                    className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                      chatError.isRateLimit ? "text-amber-400" : "text-slate-500"
+                    }`}
+                  />
+                  <p className="min-w-0 flex-1 break-words">
+                    {chatError.isRateLimit && (
+                      <span className="font-medium text-amber-300">Rate limited. </span>
+                    )}
+                    {chatError.message}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={dismissError}
+                    className="shrink-0 rounded text-slate-500 transition-colors hover:text-slate-200"
+                    aria-label="Dismiss error"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
-        <form onSubmit={handleDirectSearchSubmit} className="mt-2 flex gap-1.5">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search frames (truck, MAIN_GATE, 00:01)"
-              className="w-full rounded border border-[#232c3b] bg-[#0a0e14] py-1.5 pl-8 pr-7 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
-            />
-            {(searchInput || activeSearchQuery) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchInput("");
-                  onClearFilter();
-                }}
-                className="absolute right-2 top-1.5 text-slate-500 hover:text-slate-200"
-                title="Clear filter"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+        {!isNearBottom && messages.length > 0 && (
           <button
-            type="submit"
-            className="rounded border border-[#232c3b] bg-[#141b26] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-[#1b2433]"
-            title="Filter frame index"
+            type="button"
+            onClick={() => scrollToBottom("smooth")}
+            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[#1a212c] bg-[#0f141b] px-3 py-1 text-[12px] text-slate-300 shadow-lg shadow-black/40 transition-colors hover:text-slate-100"
           >
-            <Filter className="h-3.5 w-3.5" />
+            <ArrowDown className="h-3 w-3" />
+            Jump to latest
           </button>
-        </form>
-
-        <div className="mt-2 flex flex-wrap gap-1">
-          {QUICK_FILTERS.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              onClick={() => {
-                setSearchInput(tag);
-                onDirectSearch(tag);
-              }}
-              className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
-                activeSearchQuery === tag
-                  ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-200"
-                  : "border-[#232c3b] bg-[#0a0e14] text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {tag}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Conversation Thread */}
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-        {messages.length === 0 && (
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-slate-400">
-              Sample queries
-            </div>
-            {SUGGESTED_QUESTIONS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                disabled={isStreaming}
-                onClick={() => {
-                  clearError();
-                  sendMessage({ text: q });
-                }}
-                className="block w-full rounded border border-[#1c2330] bg-[#111722] px-2.5 py-1.5 text-left text-xs text-slate-300 hover:border-cyan-500/50 hover:text-slate-100"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={`rounded border p-2.5 text-xs leading-relaxed ${
-              message.role === "user"
-                ? "ml-6 border-cyan-500/30 bg-cyan-950/25 text-slate-100"
-                : "border-[#1c2330] bg-[#111722] text-slate-200"
-            }`}
-          >
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              {message.role === "user" ? "Operator" : "Analyst"}
-            </div>
-            <div className="space-y-2">
-              {message.parts.map((part, idx) => {
-                if (part.type === "text") {
-                  return message.role === "user" ? (
-                    <div key={`${message.id}-${idx}`} className="whitespace-pre-wrap">
-                      {part.text}
-                    </div>
-                  ) : (
-                    <div key={`${message.id}-${idx}`}>{renderAnswer(part.text)}</div>
-                  );
-                }
-
-                if (part.type === "tool-zoom_on_object") {
-                  const zoomPart = part as {
-                    state?: string;
-                    input?: { target?: string; frameId?: number };
-                    output?: ZoomResult;
-                    errorText?: string;
-                  };
-                  if (zoomPart.state === "output-available" && zoomPart.output) {
-                    return <ZoomPlayer key={`${message.id}-${idx}`} result={zoomPart.output} />;
-                  }
-                  return (
-                    <div
-                      key={`${message.id}-${idx}`}
-                      className="flex items-center gap-1.5 rounded border border-[#1c2330] bg-[#0a0e14] px-2 py-1 font-mono text-[10px] text-slate-400"
-                    >
-                      {zoomPart.state === "output-error" ? (
-                        <span className="text-amber-300">SAM 3.1 zoom failed: {zoomPart.errorText}</span>
-                      ) : (
-                        <>
-                          <Loader2 className="h-3 w-3 animate-spin text-cyan-400" />
-                          SAM 3.1 tracking “{zoomPart.input?.target ?? "object"}” through the clip
-                          {zoomPart.input?.frameId ? ` of frame #${zoomPart.input.frameId}` : ""}…
-                        </>
-                      )}
-                    </div>
-                  );
-                }
-
-                if (part.type.startsWith("tool-")) {
-                  const toolName = part.type.replace("tool-", "");
-                  const toolPart = part as {
-                    type: string;
-                    state?: string;
-                    output?: {
-                      totalMatches?: number;
-                      frames?: Array<{ frameId: number }>;
-                    };
-                  };
-                  const matchedIds =
-                    toolPart.output?.frames?.map((f) => f.frameId) ?? [];
-
-                  return (
-                    <div
-                      key={`${message.id}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded border border-[#1c2330] bg-[#0a0e14] px-2 py-1 font-mono text-[10px] text-slate-400"
-                    >
-                      <span className="inline-flex items-center gap-1 text-amber-300">
-                        <Wrench className="h-3 w-3" />
-                        {TOOL_LABELS[toolName] ?? toolName}
-                        {toolPart.state === "output-available" &&
-                        typeof toolPart.output?.totalMatches === "number"
-                          ? ` (${toolPart.output.totalMatches})`
-                          : ""}
-                      </span>
-                      {matchedIds.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onHighlightFrames(
-                              matchedIds,
-                              `${toolName}: ${matchedIds.length} frame(s)`,
-                            )
-                          }
-                          className="text-cyan-300 hover:underline"
-                        >
-                          Show {matchedIds.length} in grid
-                        </button>
-                      )}
-                    </div>
-                  );
-                }
-
-                return null;
-              })}
-              {message.role === "assistant" &&
-                renderCitedFrames(
-                  citedFrameIds(
-                    message.parts
-                      .map((p) => (p.type === "text" ? p.text : ""))
-                      .join(" "),
-                  ),
-                )}
-              {message.role === "assistant" &&
-                message.parts.length === 0 &&
-                !isStreaming && (
-                  <p className="text-slate-400">
-                    No text returned. Use the frame search bar above to inspect
-                    indexed frames directly.
-                  </p>
-                )}
-            </div>
-          </div>
-        ))}
-
-        {parsedChatError && (
-          <div className="rounded border border-amber-500/40 bg-amber-950/35 p-2.5 text-xs text-amber-100">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                <div>
-                  <div className="font-medium text-amber-300">Rate limit</div>
-                  <p className="mt-0.5 text-amber-100/90">{parsedChatError}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => clearError()}
-                className="text-amber-300 hover:text-white"
-                aria-label="Dismiss"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {isStreaming && (
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
-            Analyst is checking the index...
-          </div>
         )}
       </div>
 
-      {/* Input */}
-      <form
-        onSubmit={handleChatSubmit}
-        className="border-t border-[#1c2330] p-3"
-      >
-        <div className="flex gap-2">
-          <input
-            type="text"
+      {/* Composer */}
+      <form onSubmit={handleSubmit} className="shrink-0 px-4 pb-4 pt-2">
+        <div className="flex items-end gap-2 rounded-lg border border-[#1a212c] bg-[#0f141b] py-1 pl-3 pr-1 transition-colors focus-within:border-[#2a3546]">
+          <textarea
+            ref={textareaRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            disabled={isStreaming}
-            placeholder="Ask about indexed patrols or alerts..."
-            className="flex-1 rounded border border-[#232c3b] bg-[#0a0e14] px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
+            onKeyDown={handleKeyDown}
+            rows={1}
+            maxLength={MAX_CHARS}
+            placeholder="Ask about patrols, vehicles, alerts…"
+            aria-label="Message the analyst"
+            className="min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-slate-100 placeholder:text-slate-500 focus:outline-none"
           />
-          <button
-            type="submit"
-            disabled={isStreaming || !input.trim()}
-            className="inline-flex items-center justify-center rounded bg-cyan-600 px-3 py-1.5 text-white hover:bg-cyan-500 disabled:opacity-40"
-          >
-            <Send className="h-3.5 w-3.5" />
-          </button>
+          {isBusy ? (
+            <button
+              type="button"
+              onClick={() => void stop()}
+              className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#1a212c] text-slate-200 transition-colors hover:bg-[#232c3a]"
+              title="Stop generating"
+              aria-label="Stop generating"
+            >
+              <Square className="h-3 w-3 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-cyan-500 text-[#0b0f15] transition-colors hover:bg-cyan-400 disabled:bg-[#1a212c] disabled:text-slate-500"
+              title="Send"
+              aria-label="Send message"
+            >
+              <ArrowUp className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+        <div className="mt-1.5 flex h-4 items-center justify-between px-1 text-[11px] text-slate-600">
+          <span>Enter to send, Shift+Enter for a new line</span>
+          {showCharHint && (
+            <span className={input.length >= MAX_CHARS ? "text-amber-400" : "text-slate-500"}>
+              {input.length}/{MAX_CHARS}
+            </span>
+          )}
         </div>
       </form>
     </aside>
