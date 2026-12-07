@@ -1,0 +1,208 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Drone Security Analyst Agent: agentic architecture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1920px; height: 1080px; background: #0b0f15; font-family: "Segoe UI", Inter, system-ui, sans-serif; color: #cbd5e1; position: relative; overflow: hidden; }
+  .title { position: absolute; left: 50px; top: 34px; }
+  .title h1 { font-size: 30px; font-weight: 650; color: #f1f5f9; letter-spacing: -0.2px; }
+  .title p { margin-top: 6px; font-size: 17px; color: #64748b; }
+  .legend { position: absolute; right: 50px; top: 44px; display: flex; gap: 22px; font-size: 14px; color: #94a3b8; }
+  .legend span { display: flex; align-items: center; gap: 8px; }
+  .sw { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+
+  .box { position: absolute; border-radius: 14px; border: 1.5px solid #1f2834; background: #0f141b; padding: 18px 20px; }
+  .agent { border-color: #0e7490; background: linear-gradient(#0f1a22, #0f141b); box-shadow: 0 0 0 1px rgba(34,211,238,0.08), 0 10px 30px rgba(0,0,0,0.35); }
+  .code { border-color: #2a3442; }
+  .store { border-color: #4c3f7a; background: #110f1c; }
+  .out { border-color: #7f1d1d; background: #160d10; }
+  .head { display: flex; align-items: center; gap: 10px; }
+  .num { width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; flex-shrink: 0; }
+  .agent .num { background: #22d3ee; color: #062026; }
+  .code .num { background: #334155; color: #e2e8f0; }
+  .store .num { background: #6d5bd0; color: #fff; }
+  .name { font-size: 20px; font-weight: 650; color: #f1f5f9; }
+  .tag { margin-left: auto; font-size: 11.5px; font-weight: 700; letter-spacing: 0.6px; padding: 3px 8px; border-radius: 6px; }
+  .agent .tag { background: rgba(34,211,238,0.14); color: #67e8f9; }
+  .code .tag { background: #1a212c; color: #94a3b8; }
+  .store .tag { background: rgba(109,91,208,0.18); color: #b4a8f5; }
+  .model { margin-top: 4px; font-size: 13.5px; color: #64748b; }
+  .lbl { margin-top: 12px; font-size: 12px; font-weight: 700; letter-spacing: 0.8px; color: #64748b; }
+  ul { margin-top: 5px; list-style: none; font-size: 14.5px; line-height: 1.5; color: #cbd5e1; }
+  li::before { content: "·"; color: #475569; margin-right: 7px; }
+  .small { font-size: 14px; line-height: 1.5; color: #94a3b8; margin-top: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+  .chip { font-family: Consolas, ui-monospace, monospace; font-size: 13px; padding: 4px 9px; border-radius: 7px; background: #141b26; border: 1px solid #222a36; color: #cbd5e1; }
+  .chip.sam { border-color: #0e7490; color: #67e8f9; }
+  .quote { font-size: 14px; color: #e2e8f0; background: #141b26; border-radius: 8px; padding: 8px 10px; margin-top: 8px; line-height: 1.45; }
+  .crit { display: inline-block; font-size: 11px; font-weight: 700; background: #ef4444; color: #fff; padding: 2px 6px; border-radius: 5px; margin-right: 6px; }
+  .med { display: inline-block; font-size: 11px; font-weight: 700; background: #fbbf24; color: #111; padding: 2px 6px; border-radius: 5px; margin-right: 6px; }
+  .band { position: absolute; left: 600px; top: 566px; width: 1280px; height: 178px; border-radius: 18px; border: 1.5px dashed #2c2550; }
+  .bandlbl { position: absolute; left: 1545px; top: 553px; background: #0b0f15; padding: 0 8px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.8px; color: #8b7fd6; }
+  svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+  <div class="title">
+    <h1>Drone Security Analyst Agent: how it works</h1>
+    <p>Every frame: perceive → resolve identity → decide. Across the whole day: remember → answer.</p>
+  </div>
+  <div class="legend">
+    <span><i class="sw" style="background:#22d3ee"></i>AI agent (LLM)</span>
+    <span><i class="sw" style="background:#334155"></i>Deterministic code</span>
+    <span><i class="sw" style="background:#6d5bd0"></i>Memory (Postgres)</span>
+  </div>
+
+  <!-- Inputs -->
+  <div class="box code" style="left:50px; top:130px; width:250px; height:400px;">
+    <div class="head"><div class="name">Drone inputs</div></div>
+    <div class="lbl">VIDEO</div>
+    <ul><li>Demo patrol clips</li><li>Operator uploads</li></ul>
+    <div class="lbl">TELEMETRY</div>
+    <ul><li>Scenario: zone + start time</li><li>Per frame: clock, GPS, altitude, operational day</li></ul>
+    <div class="small">Telemetry is context, never visual evidence.</div>
+  </div>
+
+  <!-- 1 Frame selector -->
+  <div class="box code" style="left:340px; top:130px; width:230px; height:400px;">
+    <div class="head"><div class="num">1</div><div class="name">Frame selector</div></div>
+    <div class="model">Runs in the browser</div>
+    <ul style="margin-top:12px"><li>3 candidates every second</li><li>Edge-sharpness score</li><li>Sharpest wins, blur rejected</li><li>Keeps frames while a subject is tracked</li></ul>
+    <div class="small">About 3× fewer model calls than sending every candidate.</div>
+  </div>
+
+  <!-- 2 Vision Observer -->
+  <div class="box agent" style="left:610px; top:130px; width:330px; height:400px;">
+    <div class="head"><div class="num">2</div><div class="name">Vision Observer</div><div class="tag">AGENT</div></div>
+    <div class="model">Claude Haiku · sees pixels · perceives</div>
+    <div class="lbl">SEES</div>
+    <ul><li>Current frame + previous frame</li><li>Scoped telemetry</li><li>Active tracks + clip story so far</li></ul>
+    <div class="lbl">RETURNS</div>
+    <ul><li>Factual caption</li><li>Each subject: what it is, appearance, plate, activity</li><li>"Same as T1" or "new"</li><li>Updated clip narrative</li></ul>
+  </div>
+
+  <!-- 3 Identity -->
+  <div class="box code" style="left:980px; top:130px; width:280px; height:400px;">
+    <div class="head"><div class="num">3</div><div class="name">Identity resolver</div></div>
+    <div class="model">Code + Sonnet re-identification</div>
+    <div class="lbl">IN THIS CLIP</div>
+    <ul><li>Stable tracks T1, T2…</li><li>Checks the observer's matches</li></ul>
+    <div class="lbl">ACROSS THE DAY</div>
+    <ul><li>Plate match, or side-by-side image check</li><li>Links only at ≥ 0.70, else new</li><li>Retries on closer views, merges V2 → V1</li></ul>
+  </div>
+
+  <!-- 4 Policy Analyst -->
+  <div class="box agent" style="left:1300px; top:130px; width:330px; height:400px;">
+    <div class="head"><div class="num">4</div><div class="name">Policy Analyst</div><div class="tag">AGENT</div></div>
+    <div class="model">Claude Sonnet · text only · decides</div>
+    <div class="lbl">READS</div>
+    <ul><li>Observation + tracks + dwell time</li><li>Site plan + security rules</li><li>Today's memory: patrols, V1/P1, alerts</li></ul>
+    <div class="lbl">DECIDES</div>
+    <ul><li>Normal · notable · alert</li><li>Severity, reasoning, recommendation</li></ul>
+    <div class="small">Code saves it and stops repeats per rule.</div>
+  </div>
+
+  <!-- Outputs -->
+  <div class="box out" style="left:1670px; top:130px; width:210px; height:205px; padding:16px 16px;">
+    <div class="name" style="font-size:18px">Alerts</div>
+    <div class="quote"><span class="crit">CRITICAL</span>Person loitering at main gate, 00:01</div>
+    <div class="quote"><span class="med">MEDIUM</span>Repeat vehicle confirmed</div>
+  </div>
+  <div class="box code" style="left:1670px; top:350px; width:210px; height:180px; padding:16px 16px;">
+    <div class="name" style="font-size:18px">Event log</div>
+    <div class="quote">Blue Ford F-150 spotted at Fleet Garage, 12:15</div>
+  </div>
+
+  <!-- Memory band -->
+  <div class="band"></div>
+  <div class="bandlbl">MEMORY · POSTGRES</div>
+  <div class="box store" style="left:625px; top:588px; width:300px; height:136px;">
+    <div class="head"><div class="num">M</div><div class="name" style="font-size:18px">Clip memory</div><div class="tag">ONE PATROL</div></div>
+    <div class="small">Narrative from 0 s, track table, dwell seconds per track, last 3 captions.</div>
+  </div>
+  <div class="box store" style="left:960px; top:588px; width:320px; height:136px;">
+    <div class="head"><div class="num">5</div><div class="name" style="font-size:18px">Frame index</div><div class="tag">QUERYABLE</div></div>
+    <div class="small">Every analysed frame: time, zone, caption, objects, V1/P1, thumbnail. Search by time or object.</div>
+  </div>
+  <div class="box store" style="left:1315px; top:588px; width:545px; height:136px;">
+    <div class="head"><div class="num">M</div><div class="name" style="font-size:18px">Day memory</div><div class="tag">06:00 → 06:00</div></div>
+    <div class="small">All patrols, demo or upload · identities with the patrols they appeared in · alerts · summaries. Clears only on Reset or at the 06:00 rollover.</div>
+  </div>
+
+  <!-- Site rules (static) -->
+  <div class="box code" style="left:50px; top:588px; width:520px; height:136px;">
+    <div class="head"><div class="name" style="font-size:18px">Site plan + rules</div><div class="tag">CONFIG</div></div>
+    <div class="small">6 zones with restricted hours and loiter-watch · rules: night loitering, restricted-hours access, repeat vehicle, unforeseen hazard. Read by ② (own zone) and ④ (all).</div>
+  </div>
+
+  <!-- 6 Summarizer -->
+  <div class="box agent" style="left:625px; top:806px; width:300px; height:224px;">
+    <div class="head"><div class="num">6</div><div class="name">Summarizer</div><div class="tag">AGENT</div></div>
+    <div class="model">Claude Sonnet · end of each clip</div>
+    <div class="small" style="color:#cbd5e1">One-sentence summary of the patrol, plus an "all normal" log entry when nothing happened.</div>
+  </div>
+
+  <!-- 7 Chat -->
+  <div class="box agent" style="left:960px; top:806px; width:600px; height:224px;">
+    <div class="head"><div class="num">7</div><div class="name">Analyst chat</div><div class="tag">AGENT · TOOLS</div></div>
+    <div class="model">Claude Sonnet · answers follow-up questions, never invents frame ids</div>
+    <div class="chips">
+      <span class="chip">get_day_memory</span><span class="chip">search_frames</span><span class="chip">correlate_entity</span>
+      <span class="chip">get_alerts</span><span class="chip">get_missions_and_logs</span><span class="chip sam">zoom_on_object → SAM 3.1</span>
+    </div>
+    <div class="small">Answers cite frames, which appear as thumbnails. The plate zoom plays as a tracked, magnified video.</div>
+  </div>
+
+  <!-- Operator -->
+  <div class="box code" style="left:1600px; top:806px; width:280px; height:224px;">
+    <div class="name" style="font-size:18px">Operator</div>
+    <div class="quote">"How many times did the blue Ford enter today?"</div>
+    <div class="quote">"Zoom in on its number plate."</div>
+  </div>
+
+  <!-- Bottom-left note -->
+  <div style="position:absolute; left:50px; top:806px; width:520px; height:224px; border-radius:14px; border:1.5px solid #1a212c; padding:18px 20px;">
+    <div class="name" style="font-size:18px">Who owns what</div>
+    <ul style="margin-top:8px">
+      <li>Models are stateless; memory is whatever the prompt carries</li>
+      <li>The server owns telemetry and memory, not the browser</li>
+      <li>Code computes dwell and identity numbers, and de-duplicates alerts</li>
+      <li>Only ④ raises alerts; ② only describes</li>
+      <li>Each frame is one independent request, so drones scale out</li>
+    </ul>
+  </div>
+
+  <svg width="1920" height="1080">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+      <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#22d3ee"/></marker>
+      <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8b7fd6"/></marker>
+      <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f87171"/></marker>
+    </defs>
+    <g stroke-width="2.2" fill="none">
+      <!-- main per-frame flow -->
+      <line x1="302" y1="330" x2="336" y2="330" stroke="#22d3ee" marker-end="url(#c)"/>
+      <line x1="572" y1="330" x2="606" y2="330" stroke="#22d3ee" marker-end="url(#c)"/>
+      <line x1="942" y1="330" x2="976" y2="330" stroke="#22d3ee" marker-end="url(#c)"/>
+      <line x1="1262" y1="330" x2="1296" y2="330" stroke="#22d3ee" marker-end="url(#c)"/>
+      <line x1="1632" y1="225" x2="1666" y2="225" stroke="#f87171" marker-end="url(#r)"/>
+      <line x1="1632" y1="440" x2="1666" y2="440" stroke="#64748b" marker-end="url(#a)"/>
+      <!-- memory reads/writes -->
+      <line x1="775" y1="534" x2="775" y2="584" stroke="#8b7fd6" marker-start="url(#p)" marker-end="url(#p)"/>
+      <line x1="1120" y1="534" x2="1120" y2="584" stroke="#8b7fd6" marker-end="url(#p)"/>
+      <path d="M1315,612 C1285,612 1262,585 1262,540" stroke="#8b7fd6" marker-end="url(#p)"/>
+      <line x1="1465" y1="534" x2="1465" y2="584" stroke="#8b7fd6" marker-start="url(#p)" marker-end="url(#p)"/>
+      <line x1="1775" y1="534" x2="1775" y2="584" stroke="#f87171" marker-end="url(#r)"/>
+      <!-- summarizer -->
+      <line x1="775" y1="728" x2="775" y2="802" stroke="#8b7fd6" marker-end="url(#p)"/>
+      <path d="M927,850 L945,850 L945,765 L1380,765 L1380,730" stroke="#8b7fd6" marker-end="url(#p)"/>
+      <!-- chat -->
+      <line x1="1120" y1="802" x2="1120" y2="730" stroke="#22d3ee" marker-end="url(#c)"/>
+      <line x1="1500" y1="802" x2="1500" y2="730" stroke="#22d3ee" marker-end="url(#c)"/>
+      <line x1="1596" y1="918" x2="1564" y2="918" stroke="#64748b" marker-start="url(#a)" marker-end="url(#a)"/>
+    </g>
+  </svg>
+</body>
+</html>
