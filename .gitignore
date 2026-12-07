@@ -1,0 +1,26 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# Next.js / Vercel
+/.next/
+/out/
+/build
+/.vercel
+
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+
+# Confidential Assignment Prompt (keep off public repo)
+Assignment.MD
+
+# Local IDE / OS / Logs
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+.agents/
